@@ -1,0 +1,6 @@
+{
+  "name": "Dashboard Evaluasi CSAT L1 DMS",
+  "description": "Dashboard operasional evaluasi CSAT L1 DMS untuk tindak lanjut tiket via WhatsApp dan email, analitik grafik CSAT, integrasi respons Google Form, serta manajemen template dan penerima.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

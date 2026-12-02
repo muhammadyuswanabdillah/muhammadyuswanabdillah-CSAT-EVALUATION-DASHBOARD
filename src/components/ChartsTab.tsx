@@ -1,0 +1,1149 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Copy,
+  Printer,
+  Calendar,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+  AlertTriangle,
+  MessageSquareWarning,
+  CheckCircle2,
+} from 'lucide-react';
+import type {
+  DateRange,
+  FormResponse,
+  PeriodPreset,
+  RespColMap,
+  TicketRow,
+  TicketStatus,
+} from '../types/csat';
+import {
+  classifyComplaintTopics,
+  escHtml,
+  fmtAvg,
+  fmtDate,
+  getTicketSlaInfo,
+  gVal,
+  inRange,
+  isoD,
+  parseTicketDate,
+  printReportViaIframe,
+  ratingOf,
+  splitTahap,
+  stats,
+  statusOf,
+  summaryRows,
+} from '../utils/csatHelpers';
+import { CsatGauge } from './CsatGauge';
+import { RatingDistribution } from './RatingDistribution';
+
+interface ChartsTabProps {
+  rows: TicketRow[];
+  sourceName: string;
+  resp: FormResponse[];
+  respMap: RespColMap;
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  notes: Record<string, string>;
+  slaHoursThreshold?: number;
+  target: number;
+  onChangeTarget: (t: number) => void;
+  preset: PeriodPreset;
+  fromStr: string;
+  toStr: string;
+  period: DateRange | null;
+  onChangePreset: (p: PeriodPreset) => void;
+  onChangeFrom: (v: string) => void;
+  onChangeTo: (v: string) => void;
+  onNotify: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
+}
+
+export const ChartsTab: React.FC<ChartsTabProps> = ({
+  rows,
+  sourceName,
+  resp,
+  respMap,
+  statuses,
+  sent,
+  notes,
+  slaHoursThreshold = 24,
+  target,
+  onChangeTarget,
+  preset,
+  fromStr,
+  toStr,
+  period,
+  onChangePreset,
+  onChangeFrom,
+  onChangeTo,
+  onNotify,
+}) => {
+  const [topicSource, setTopicSource] = useState<'all' | 'resp' | 'ticket'>('all');
+  const base = useMemo(
+    () => (period ? rows.filter((r) => inRange(r, period.a, period.b)) : rows),
+    [rows, period]
+  );
+
+  const valid = useMemo(
+    () =>
+      base
+        .map((r) => ({ r, n: ratingOf(r) }))
+        .filter((x): x is { r: TicketRow; n: number } => x.n !== null),
+    [base]
+  );
+
+  const validRatings = useMemo(() => valid.map((x) => x.n), [valid]);
+
+  // Period-over-period comparison
+  const comparison = useMemo(() => {
+    if (!period) return null;
+    const days = Math.round((period.b.getTime() - period.a.getTime()) / 864e5) + 1;
+    const pb = new Date(period.a.getFullYear(), period.a.getMonth(), period.a.getDate() - 1);
+    const pa = new Date(pb.getFullYear(), pb.getMonth(), pb.getDate() - days + 1);
+    const cur = stats(rows.filter((r) => inRange(r, period.a, period.b)));
+    const prev = stats(rows.filter((r) => inRange(r, pa, pb)));
+    return { days, pa, pb, cur, prev };
+  }, [period, rows]);
+
+  // Weekly trend
+  const trendPoints = useMemo(() => {
+    const m = new Map<number, number[]>();
+    valid.forEach((x) => {
+      const d = parseTicketDate(x.r['Date']);
+      if (!d) return;
+      const k = new Date(
+        d.getFullYear(),
+        d.getMonth(),
+        d.getDate() - ((d.getDay() + 6) % 7)
+      ).getTime();
+      if (!m.has(k)) m.set(k, []);
+      m.get(k)!.push(x.n);
+    });
+    return [...m.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([k, n]) => ({
+        k,
+        c: n.length,
+        avg: n.reduce((a, b) => a + b, 0) / n.length,
+      }));
+  }, [valid]);
+
+  // Agent comparison & follow-up completion progress
+  const agentTable = useMemo(() => {
+    const m = new Map<string, TicketRow[]>();
+    base.forEach((r) => {
+      const a = String(r['Resolver'] || '').trim() || '(kosong)';
+      if (!m.has(a)) m.set(a, []);
+      m.get(a)!.push(r);
+    });
+    return [...m.entries()]
+      .sort((x, y) => y[1].length - x[1].length || x[0].localeCompare(y[0]))
+      .map(([agent, list]) => {
+        const s = stats(list);
+        let pending = 0;
+        let inProgress = 0;
+        let done = 0;
+        let slaBreached = 0;
+        list.forEach((r) => {
+          const st = statusOf(r, statuses, sent);
+          if (st === 'Belum') pending++;
+          else if (st === 'Selesai') done++;
+          else inProgress++;
+          if (getTicketSlaInfo(r, statuses, sent, slaHoursThreshold).breached) {
+            slaBreached++;
+          }
+        });
+        const contacted = inProgress + done;
+        const donePct = s.tot > 0 ? Math.round((done / s.tot) * 100) : 0;
+        const contactedPct = s.tot > 0 ? Math.round((contacted / s.tot) * 100) : 0;
+        return { agent, s, pending, inProgress, done, contacted, slaBreached, donePct, contactedPct };
+      });
+  }, [base, statuses, sent, slaHoursThreshold]);
+
+  // Low rating distributors (Top 10)
+  const lowDistributors = useMemo(() => {
+    const m = new Map<string, { t: number; low: number }>();
+    base.forEach((r) => {
+      const n = ratingOf(r);
+      if (n === null) return;
+      const k = `${String(r['Client Code'] || '').trim()} – ${String(r['Client Name'] || '').trim()}`;
+      if (!m.has(k)) m.set(k, { t: 0, low: 0 });
+      const o = m.get(k)!;
+      o.t++;
+      if (n <= 2) o.low++;
+    });
+    const list = [...m.entries()]
+      .filter(([, o]) => o.low > 0)
+      .sort((a, b) => b[1].low - a[1].low || a[0].localeCompare(b[0]))
+      .slice(0, 10)
+      .map(([label, o]) => ({ label, count: o.low, extra: `dari ${o.t}` }));
+    const max = Math.max(1, ...list.map((x) => x.count));
+    return { list, max };
+  }, [base]);
+
+  // Filtered Form Responses for active period
+  const periodResp = useMemo(() => {
+    if (!resp.length) return [];
+    if (!period) return resp;
+    const end = new Date(period.b.getFullYear(), period.b.getMonth(), period.b.getDate() + 1);
+    return resp.filter((x) => x.d && x.d >= period.a && x.d < end);
+  }, [resp, period]);
+
+  // Causes from form responses
+  const lowCauses = useMemo(() => {
+    if (!resp.length) return null;
+    const t = new Map<string, number>();
+    let withR = 0;
+    periodResp.forEach((x) => {
+      const parts = splitTahap(gVal(x, respMap, 'tahap'));
+      if (parts.length) withR++;
+      parts.forEach((p) => t.set(p, (t.get(p) || 0) + 1));
+    });
+    const list = [...t.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([label, count]) => ({ label, count }));
+    const max = Math.max(1, ...list.map((x) => x.count));
+    return { withR, total: periodResp.length, list, max };
+  }, [resp.length, periodResp, respMap]);
+
+  // Complaint topic & form sentiment analysis
+  const complaintAnalysis = useMemo(() => {
+    const topicMap = new Map<string, { total: number; fromResp: number; fromTicket: number }>();
+    const addTopics = (text: string, source: 'resp' | 'ticket') => {
+      const topics = classifyComplaintTopics(text);
+      topics.forEach((tp) => {
+        if (!topicMap.has(tp)) topicMap.set(tp, { total: 0, fromResp: 0, fromTicket: 0 });
+        const entry = topicMap.get(tp)!;
+        entry.total++;
+        if (source === 'resp') entry.fromResp++;
+        else entry.fromTicket++;
+      });
+    };
+
+    let respTextCount = 0;
+    let ticketTextCount = 0;
+    let wantSwitchAgent = 0;
+
+    if (topicSource === 'all' || topicSource === 'resp') {
+      periodResp.forEach((x) => {
+        const alasan = gVal(x, respMap, 'alasan');
+        const saran = gVal(x, respMap, 'saran');
+        const combined = [alasan, saran].filter(Boolean).join(' ');
+        if (combined) {
+          respTextCount++;
+          addTopics(combined, 'resp');
+        }
+        const beda = gVal(x, respMap, 'beda').toLowerCase();
+        if (beda && /^(ya|iya|yes|ingin|mau|perlu)/i.test(beda)) {
+          wantSwitchAgent++;
+        }
+      });
+    } else {
+      periodResp.forEach((x) => {
+        const beda = gVal(x, respMap, 'beda').toLowerCase();
+        if (beda && /^(ya|iya|yes|ingin|mau|perlu)/i.test(beda)) {
+          wantSwitchAgent++;
+        }
+      });
+    }
+
+    const lowTicketVerbatims: Array<{
+      ticketNo: string;
+      client: string;
+      agent: string;
+      rating: number;
+      answer: string;
+      topics: string[];
+    }> = [];
+
+    base.forEach((r) => {
+      const n = ratingOf(r);
+      if (n === null || n > 2) return;
+      const ans = String(r['CSAT Answer'] || '').trim();
+      if (!ans) return;
+      if (topicSource === 'all' || topicSource === 'ticket') {
+        ticketTextCount++;
+        addTopics(ans, 'ticket');
+      }
+      lowTicketVerbatims.push({
+        ticketNo: r['Ticket No'],
+        client: `${r['Client Code']} – ${r['Client Name']}`,
+        agent: r['Resolver'] || '–',
+        rating: n,
+        answer: ans,
+        topics: classifyComplaintTopics(ans),
+      });
+    });
+
+    const topics = [...topicMap.entries()]
+      .map(([topic, c]) => ({ topic, ...c }))
+      .sort((a, b) => b.total - a.total || a.topic.localeCompare(b.topic));
+    const maxTopic = Math.max(1, ...topics.map((x) => x.total));
+
+    return {
+      topics,
+      maxTopic,
+      respTextCount,
+      ticketTextCount,
+      wantSwitchAgent,
+      totalFormResp: periodResp.length,
+      verbatims: lowTicketVerbatims.slice(0, 5),
+    };
+  }, [base, periodResp, respMap, topicSource]);
+
+  // Tickets per Agent
+  const ticketsPerAgent = useMemo(() => {
+    const m = new Map<string, { label: string; n: number[] }>();
+    valid.forEach((x) => {
+      const a = String(x.r['Resolver'] || '').trim() || '(kosong)';
+      if (!m.has(a)) m.set(a, { label: a, n: [] });
+      m.get(a)!.n.push(x.n);
+    });
+    const list = [...m.values()].sort(
+      (a, b) => b.n.length - a.n.length || a.label.localeCompare(b.label)
+    );
+    const max = Math.max(1, ...list.map((g) => g.n.length));
+    return { list, max };
+  }, [valid]);
+
+  // Tickets per Date
+  const ticketsPerDate = useMemo(() => {
+    const m = new Map<string, { label: string; sort: number; n: number[] }>();
+    valid.forEach((x) => {
+      const d = parseTicketDate(x.r['Date']);
+      const id = d
+        ? d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
+        : '?';
+      const sort = d
+        ? new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+        : Number.POSITIVE_INFINITY;
+      if (!m.has(id)) {
+        m.set(id, {
+          label: d ? id : 'Tanggal tidak dikenali',
+          sort,
+          n: [],
+        });
+      }
+      m.get(id)!.n.push(x.n);
+    });
+    const list = [...m.values()].sort((a, b) => a.sort - b.sort);
+    const max = Math.max(1, ...list.map((g) => g.n.length));
+    return { list, max };
+  }, [valid]);
+
+  const handlePresetSelect = (v: PeriodPreset) => {
+    onChangePreset(v);
+    if (v === 'custom') return;
+    if (v === 'all') {
+      onChangeFrom('');
+      onChangeTo('');
+      return;
+    }
+    const ds = rows.map((r) => parseTicketDate(r['Date'])).filter((d): d is Date => Boolean(d));
+    if (!ds.length) {
+      onNotify('Tanggal tiket tidak dikenali', 'warning');
+      return;
+    }
+    const mx = new Date(Math.max(...ds.map((d) => d.getTime())));
+    const b = new Date(mx.getFullYear(), mx.getMonth(), mx.getDate());
+    const a =
+      v === 'month'
+        ? new Date(b.getFullYear(), b.getMonth(), 1)
+        : new Date(b.getFullYear(), b.getMonth(), b.getDate() - (+v - 1));
+    onChangeFrom(isoD(a));
+    onChangeTo(isoD(b));
+  };
+
+  const handleCopySummary = async () => {
+    const text =
+      'Ringkasan Evaluasi CSAT L1 DMS\n' +
+      summaryRows(rows, period, target, statuses, sent)
+        .map((r) => r.join(': '))
+        .join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      onNotify('Ringkasan disalin ke clipboard', 'success');
+    } catch {
+      onNotify('Gagal menyalin ringkasan', 'error');
+    }
+  };
+
+  const handlePrint = () => {
+    const s = stats(base);
+    const mx = Math.max(1, ...s.dist);
+    const low = base.filter((r) => {
+      const n = ratingOf(r);
+      return n !== null && n <= 2;
+    });
+    const css =
+      'body{font:13px/1.45 Arial,sans-serif;color:#1c2430;margin:24px}h1{font-size:20px;margin:0}h2{font-size:15px;margin:20px 0 8px;border-bottom:2px solid #0f766e;padding-bottom:4px}.s{color:#64748b}table{border-collapse:collapse;width:100%}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top;font-size:12px}th{background:#f8fafc}.b{display:flex;align-items:center;gap:8px;margin:4px 0}.b i{display:block;height:12px;background:#0f766e}.f{margin-top:24px;text-align:center;color:#64748b;font-size:11px}@media print{body{margin:10mm}tr{page-break-inside:avoid}}';
+    const sumHtml = summaryRows(rows, period, target, statuses, sent)
+      .map((r) => `<tr><th style="width:38%">${escHtml(r[0])}</th><td>${escHtml(r[1])}</td></tr>`)
+      .join('');
+    const distHtmlStr = s.dist
+      .map(
+        (c, i) =>
+          `<div class="b"><span style="width:34px">${i + 1} ★</span><i style="width:${(c / mx) * 60}%"></i><span>${c}</span></div>`
+      )
+      .join('');
+    const lowHtml = low.length
+      ? `<table><tr><th>Tiket</th><th>Distributor</th><th>Agent</th><th>Rating</th><th>Jawaban</th><th>Status</th><th>Catatan</th></tr>${low
+          .map(
+            (r) =>
+              `<tr><td>${escHtml(r['Ticket No'])}<br>${escHtml(r['Date'])}</td><td>${escHtml(r['Client Code'])}<br>${escHtml(r['Client Name'])}</td><td>${escHtml(r['Resolver'])}</td><td>${ratingOf(r)}</td><td>${escHtml(r['CSAT Answer'])}</td><td>${escHtml(statusOf(r, statuses, sent))}</td><td>${escHtml(notes[r['Ticket No']] || '')}</td></tr>`
+          )
+          .join('')}</table>`
+      : "<div class='s'>Tidak ada tiket rating rendah.</div>";
+
+    const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Laporan Evaluasi CSAT L1 DMS</title><style>${css}</style></head><body><h1>Laporan Evaluasi CSAT L1 DMS</h1><div class="s">Dicetak ${escHtml(new Date().toLocaleString('id-ID'))} • Sumber: ${escHtml(sourceName)}</div><h2>Ringkasan</h2><table>${sumHtml}</table><h2>Sebaran rating</h2>${distHtmlStr}<h2>Tiket rating ≤ 2 (${low.length})</h2>${lowHtml}<div class="f">&copy; ${new Date().getFullYear()} Dashboard Evaluasi CSAT L1 DMS. Dokumen berisi data internal.</div></body></html>`;
+
+    const ok = printReportViaIframe(html);
+    if (!ok) {
+      onNotify('Tidak dapat membuka dialog cetak pada browser ini', 'error');
+    }
+  };
+
+  // Trend SVG geometry
+  const W = 680;
+  const H = 220;
+  const L = 34;
+  const R = 16;
+  const T = 14;
+  const B = 34;
+  const xPos = (i: number) =>
+    L + ((W - L - R) * i) / Math.max(1, trendPoints.length - 1);
+  const yPos = (v: number) => T + ((H - T - B) * (5 - v)) / 4;
+  const step = Math.max(1, Math.ceil(trendPoints.length / 6));
+
+  return (
+    <div className="space-y-4">
+      {/* Period Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
+            <Calendar className="h-3.5 w-3.5" />
+            <span>Periode:</span>
+          </div>
+          <select
+            value={preset}
+            onChange={(e) => handlePresetSelect(e.target.value as PeriodPreset)}
+            aria-label="Periode cepat"
+            className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+          >
+            <option value="all">Semua periode</option>
+            <option value="7">7 hari terakhir (data)</option>
+            <option value="30">30 hari terakhir (data)</option>
+            <option value="month">Bulan data terakhir</option>
+            <option value="custom">Rentang kustom</option>
+          </select>
+          <label className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
+            Dari
+            <input
+              type="date"
+              value={fromStr}
+              onChange={(e) => {
+                onChangePreset('custom');
+                onChangeFrom(e.target.value);
+              }}
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+            />
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
+            Sampai
+            <input
+              type="date"
+              value={toStr}
+              onChange={(e) => {
+                onChangePreset('custom');
+                onChangeTo(e.target.value);
+              }}
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCopySummary}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] whitespace-nowrap"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Salin ringkasan
+          </button>
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            Laporan cetak / PDF
+          </button>
+        </div>
+      </div>
+
+      {/* Period Comparison */}
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="text-sm font-bold text-[var(--text)]">
+            Perbandingan dengan periode sebelumnya
+          </h3>
+          {comparison && (
+            <span className="font-mono-num text-xs text-[var(--muted)]">
+              {fmtDate(period!.a)} – {fmtDate(period!.b)} dibanding {fmtDate(comparison.pa)} –{' '}
+              {fmtDate(comparison.pb)} ({comparison.days} hari)
+            </span>
+          )}
+        </div>
+
+        {!comparison ? (
+          <p className="mt-2 text-xs text-[var(--muted)]">
+            Pilih periode (mis. 7 hari terakhir) untuk membandingkan kinerja dengan periode
+            sebelumnya yang durasinya sama.
+          </p>
+        ) : (
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                label: 'Tiket',
+                cur: comparison.cur.tot,
+                prev: comparison.prev.tot,
+                dec: 0,
+                upGood: null as boolean | null,
+                unit: '',
+              },
+              {
+                label: 'Rata-rata CSAT',
+                cur: comparison.cur.avg,
+                prev: comparison.prev.avg,
+                dec: 2,
+                upGood: true,
+                unit: '',
+              },
+              {
+                label: 'Rating ≤ 2',
+                cur: comparison.cur.low,
+                prev: comparison.prev.low,
+                dec: 1,
+                upGood: false,
+                unit: '%',
+              },
+              {
+                label: 'Rating ≥ 4',
+                cur: comparison.cur.hi,
+                prev: comparison.prev.hi,
+                dec: 1,
+                upGood: true,
+                unit: '%',
+              },
+            ].map((item) => {
+              const fmtVal = (v: number | null) =>
+                v == null ? '–' : v.toFixed(item.dec) + item.unit;
+              const diff =
+                item.cur != null && item.prev != null ? item.cur - item.prev : null;
+              const tiny = diff !== null && Math.abs(diff) < Math.pow(10, -item.dec) / 2;
+              const positive =
+                diff !== null && !tiny && item.upGood !== null
+                  ? (diff > 0) === item.upGood
+                  : null;
+
+              return (
+                <div
+                  key={item.label}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5"
+                >
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                    {item.label}
+                  </div>
+                  <div className="mt-1 font-mono-num text-2xl font-bold text-[var(--text)]">
+                    {fmtVal(item.cur)}
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-xs">
+                    <span className="text-[var(--muted)] font-mono-num">
+                      Sebelumnya: {fmtVal(item.prev)}
+                    </span>
+                    {diff === null ? (
+                      <span className="text-[var(--muted)]">–</span>
+                    ) : tiny ? (
+                      <span className="inline-flex items-center gap-0.5 font-mono-num font-semibold text-[var(--muted)]">
+                        <Minus className="h-3 w-3" /> sama
+                      </span>
+                    ) : (
+                      <span
+                        className={`inline-flex items-center gap-0.5 font-mono-num font-semibold ${
+                          positive === true
+                            ? 'text-[var(--success)]'
+                            : positive === false
+                              ? 'text-[var(--danger)]'
+                              : 'text-[var(--muted)]'
+                        }`}
+                      >
+                        {diff > 0 ? (
+                          <TrendingUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <TrendingDown className="h-3.5 w-3.5" />
+                        )}
+                        {Math.abs(diff).toFixed(item.dec)}
+                        {item.unit}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Gauge + Distribution */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="flex flex-col items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <div className="w-full text-left">
+            <h3 className="text-sm font-bold text-[var(--text)]">Gauge rata-rata CSAT</h3>
+          </div>
+          <div className="my-2 w-full">
+            <CsatGauge ratings={validRatings} target={target} />
+          </div>
+          <label className="mt-2 inline-flex items-center gap-2 text-xs text-[var(--muted)]">
+            <span>Target</span>
+            <input
+              type="number"
+              min={1}
+              max={5}
+              step={0.1}
+              value={target}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (v >= 1 && v <= 5) onChangeTarget(v);
+              }}
+              className="w-16 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 text-center font-mono-num text-xs font-semibold text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+            />
+            <span>(skala 1 – 5)</span>
+          </label>
+        </div>
+
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <h3 className="text-sm font-bold text-[var(--text)]">Sebaran CSAT rating</h3>
+          <p className="mt-1 text-xs text-[var(--muted)] font-mono-num">
+            {valid.length} tiket dengan rating • rata-rata {fmtAvg(validRatings)}
+            {base.length - valid.length > 0
+              ? ` • ${base.length - valid.length} tanpa rating tidak dihitung`
+              : ''}
+            {period ? ` • periode ${fmtDate(period.a)} – ${fmtDate(period.b)}` : ''}
+          </p>
+          <RatingDistribution ratings={validRatings} />
+        </div>
+      </div>
+
+      {/* Weekly Trend */}
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="text-sm font-bold text-[var(--text)]">
+            Tren rata-rata CSAT per minggu
+          </h3>
+          <span className="text-xs text-[var(--muted)]">
+            Minggu dimulai Senin • Garis putus-putus = target ({target.toFixed(1)})
+          </span>
+        </div>
+
+        {trendPoints.length < 2 ? (
+          <p className="mt-3 text-xs text-[var(--muted)]">
+            Butuh data minimal 2 minggu untuk menampilkan grafik tren.
+          </p>
+        ) : (
+          <div className="mt-3 w-full overflow-x-auto">
+            <svg
+              viewBox={`0 0 ${W} ${H}`}
+              className="h-auto w-full min-w-[460px]"
+              role="img"
+              aria-label="Tren rata-rata CSAT per minggu"
+            >
+              {[1, 2, 3, 4, 5].map((v) => (
+                <g key={v}>
+                  <line
+                    x1={L}
+                    x2={W - R}
+                    y1={yPos(v)}
+                    y2={yPos(v)}
+                    stroke="var(--border)"
+                    strokeWidth="1"
+                  />
+                  <text
+                    x={L - 8}
+                    y={yPos(v) + 4}
+                    textAnchor="end"
+                    fontSize="11"
+                    fill="var(--muted)"
+                    style={{ fontFamily: 'var(--font-mono)' }}
+                  >
+                    {v}
+                  </text>
+                </g>
+              ))}
+              {target >= 1 && target <= 5 && (
+                <line
+                  x1={L}
+                  x2={W - R}
+                  y1={yPos(target)}
+                  y2={yPos(target)}
+                  stroke="var(--warning)"
+                  strokeDasharray="6 4"
+                  strokeWidth="1.5"
+                />
+              )}
+              <polyline
+                fill="none"
+                stroke="var(--accent)"
+                strokeWidth="2.5"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                points={trendPoints
+                  .map((p, i) => `${xPos(i).toFixed(1)},${yPos(p.avg).toFixed(1)}`)
+                  .join(' ')}
+              />
+              {trendPoints.map((p, i) => {
+                const lab = new Date(p.k).toLocaleDateString('id-ID', {
+                  day: '2-digit',
+                  month: 'short',
+                });
+                const showLabel = i % step === 0 || i === trendPoints.length - 1;
+                return (
+                  <g key={p.k}>
+                    <circle
+                      cx={xPos(i)}
+                      cy={yPos(p.avg)}
+                      r="4.5"
+                      fill="var(--accent)"
+                      stroke="var(--surface)"
+                      strokeWidth="1.5"
+                    >
+                      <title>{`Minggu ${lab}: ${p.avg.toFixed(2)} (${p.c} tiket)`}</title>
+                    </circle>
+                    {showLabel && (
+                      <text
+                        x={xPos(i)}
+                        y={H - 12}
+                        textAnchor="middle"
+                        fontSize="11"
+                        fill="var(--muted)"
+                        style={{ fontFamily: 'var(--font-mono)' }}
+                      >
+                        {lab}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+        )}
+      </div>
+
+      {/* Agent L1 Comparison & Follow-up Completion Progress */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 xl:col-span-7">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-sm font-bold text-[var(--text)]">Perbandingan agent L1</h3>
+            <span className="text-xs text-[var(--muted)]">
+              Mengikuti periode aktif · SLA &gt; {slaHoursThreshold} jam
+            </span>
+          </div>
+
+          {agentTable.length === 0 ? (
+            <div className="py-8 text-center text-sm text-[var(--muted)]">Belum ada data.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[560px] border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                    <th className="px-3 py-2.5">Agent</th>
+                    <th className="px-3 py-2.5 text-right">Tiket</th>
+                    <th className="px-3 py-2.5 text-right">Rata-rata</th>
+                    <th className="px-3 py-2.5 text-right">Rating ≤ 2</th>
+                    <th className="px-3 py-2.5 text-right">Lewat SLA</th>
+                    <th className="px-3 py-2.5 text-right">Dihubungi</th>
+                    <th className="px-3 py-2.5 text-right">Selesai</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {agentTable.map(({ agent, s, contacted, done, slaBreached }) => (
+                    <tr
+                      key={agent}
+                      className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-subtle)]"
+                    >
+                      <td className="px-3 py-2.5 font-medium text-[var(--text)]">{agent}</td>
+                      <td className="px-3 py-2.5 text-right font-mono-num text-[var(--text)]">
+                        {s.tot}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-num font-bold text-[var(--text)]">
+                        {s.avg == null ? '–' : s.avg.toFixed(2)}
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right font-mono-num font-semibold ${
+                          s.low != null && s.low >= 50 ? 'text-[var(--danger)]' : 'text-[var(--text)]'
+                        }`}
+                      >
+                        {s.low == null ? '–' : `${s.low.toFixed(0)}%`}
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right font-mono-num font-semibold ${
+                          slaBreached > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]'
+                        }`}
+                      >
+                        {slaBreached}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-num text-[var(--muted)]">
+                        {contacted} / {s.tot}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-num text-[var(--muted)]">
+                        {done} / {s.tot}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Agent Follow-up Progress Comparison */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 xl:col-span-5">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-sm font-bold text-[var(--text)]">
+              Progres Tindak Lanjut per Agent L1
+            </h3>
+            <div className="flex items-center gap-2.5 text-[10px] font-semibold text-[var(--muted)]">
+              <span className="inline-flex items-center gap-1">
+                <i className="h-2 w-2 rounded-full bg-[var(--success)]" /> Selesai
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <i className="h-2 w-2 rounded-full bg-[var(--accent)]" /> Dikirim/Dibalas
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <i className="h-2 w-2 rounded-full bg-[var(--border)]" /> Belum
+              </span>
+            </div>
+          </div>
+
+          {agentTable.length === 0 ? (
+            <div className="py-8 text-center text-sm text-[var(--muted)]">Belum ada data.</div>
+          ) : (
+            <div className="space-y-3">
+              {agentTable.map(
+                ({ agent, s, pending, inProgress, done, slaBreached, donePct, contactedPct }) => {
+                  const doneW = s.tot ? (done / s.tot) * 100 : 0;
+                  const progW = s.tot ? (inProgress / s.tot) * 100 : 0;
+                  return (
+                    <div key={agent} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate font-semibold text-[var(--text)]">{agent}</span>
+                        <div className="flex items-center gap-2 font-mono-num text-[11px] shrink-0">
+                          {slaBreached > 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--danger)]">
+                              <AlertTriangle className="h-2.5 w-2.5" />
+                              {slaBreached} SLA
+                            </span>
+                          )}
+                          <span className="text-[var(--muted)]">
+                            Dihubungi <strong className="text-[var(--text)]">{contactedPct}%</strong>{' '}
+                            · Selesai <strong className="text-[var(--success)]">{donePct}%</strong>
+                          </span>
+                        </div>
+                      </div>
+                      <div
+                        className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)] border border-[var(--border)]"
+                        title={`${agent}: ${done} Selesai, ${inProgress} Dikirim/Dibalas, ${pending} Belum`}
+                      >
+                        {doneW > 0 && (
+                          <div
+                            className="h-full bg-[var(--success)] transition-all"
+                            style={{ width: `${doneW}%` }}
+                          />
+                        )}
+                        {progW > 0 && (
+                          <div
+                            className="h-full bg-[var(--accent)] transition-all"
+                            style={{ width: `${progW}%` }}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  );
+                }
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Complaint Topics & Problematic Stages Analytics Panel */}
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <MessageSquareWarning className="h-4 w-4 text-[var(--accent)]" />
+              <h3 className="text-sm font-bold text-[var(--text)]">
+                Analisis Topik Keluhan &amp; Alasan Rating Rendah
+              </h3>
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--muted)]">
+              Mengelompokkan topik kendala dari alasan &amp; saran Respons Form serta jawaban tiket
+              rating ≤ 2 pada periode aktif.
+            </p>
+          </div>
+
+          <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-xs">
+            {[
+              { id: 'all' as const, label: 'Semua Sumber' },
+              { id: 'resp' as const, label: 'Respons Form' },
+              { id: 'ticket' as const, label: 'CSAT Answer ≤ 2' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setTopicSource(opt.id)}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  topicSource === opt.id
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'text-[var(--muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {/* Topic Bars */}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-[var(--text)]">Topik Keluhan Terbanyak</span>
+              <span className="font-mono-num text-[11px] text-[var(--muted)]">
+                {complaintAnalysis.respTextCount} form · {complaintAnalysis.ticketTextCount} tiket ≤ 2
+              </span>
+            </div>
+
+            {complaintAnalysis.topics.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[var(--muted)]">
+                Belum ada teks keluhan yang dapat dikelompokkan untuk sumber &amp; periode ini.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {complaintAnalysis.topics.map((item) => (
+                  <div key={item.topic} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-[var(--text)]">{item.topic}</span>
+                      <span className="font-mono-num text-[11px] text-[var(--muted)] shrink-0">
+                        <strong className="text-[var(--text)]">{item.total}</strong>
+                        {topicSource === 'all' &&
+                          ` (${item.fromResp} form · ${item.fromTicket} tiket)`}
+                      </span>
+                    </div>
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface)] border border-[var(--border)]">
+                      <div
+                        className="h-full rounded-full bg-[var(--danger)]/85 transition-all"
+                        style={{ width: `${(item.total / complaintAnalysis.maxTopic) * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Low Rating Verbatims + Form Escalation Insight */}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-[var(--text)]">
+                Sorotan Keluhan &amp; Permintaan Ganti Agent
+              </span>
+              {resp.length > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-[var(--warning-soft)] px-2 py-0.5 font-mono-num text-[11px] font-semibold text-[var(--warning)]">
+                  <CheckCircle2 className="h-3 w-3" />
+                  {complaintAnalysis.wantSwitchAgent} / {complaintAnalysis.totalFormResp} minta
+                  agent berbeda
+                </span>
+              )}
+            </div>
+
+            {complaintAnalysis.verbatims.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[var(--muted)]">
+                Tidak ada komentar keluhan pada tiket rating ≤ 2 di periode ini.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {complaintAnalysis.verbatims.map((v) => (
+                  <div
+                    key={v.ticketNo}
+                    className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-mono-num font-bold text-[var(--text)]">
+                        {v.ticketNo} · {v.rating}★
+                      </span>
+                      <span className="text-[11px] font-medium text-[var(--accent)]">
+                        Agent: {v.agent}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--muted)] truncate">{v.client}</div>
+                    <p className="text-xs italic text-[var(--text)] leading-snug">“{v.answer}”</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 2x2 Analytical Bar Splits */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Low Rating Distributors */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <h3 className="text-sm font-bold text-[var(--text)]">
+            Distributor dengan rating rendah (≤ 2)
+          </h3>
+          <p className="mt-1 text-xs text-[var(--muted)]">
+            Top 10 berdasarkan jumlah tiket rating ≤ 2. Angka kanan: jumlah · dari total berating.
+          </p>
+          <div className="mt-4 space-y-2.5">
+            {lowDistributors.list.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[var(--muted)]">Belum ada data.</div>
+            ) : (
+              lowDistributors.list.map((item) => (
+                <div
+                  key={item.label}
+                  title={`${item.label}: ${item.count}`}
+                  className="grid grid-cols-[minmax(0,145px)_1fr_76px] items-center gap-2.5 text-xs"
+                >
+                  <span className="truncate font-medium text-[var(--text)]">{item.label}</span>
+                  <div className="border-l border-[var(--border)]">
+                    <div
+                      className="h-3 rounded-r bg-[var(--danger)]/85 transition-all"
+                      style={{ width: `${(item.count / lowDistributors.max) * 100}%` }}
+                    />
+                  </div>
+                  <span className="text-right font-mono-num text-[11px] text-[var(--muted)] whitespace-nowrap">
+                    <strong className="text-[var(--text)]">{item.count}</strong> · {item.extra}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Low Rating Causes (Form Responses) */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <h3 className="text-sm font-bold text-[var(--text)]">
+            Penyebab rating rendah (Respons Form)
+          </h3>
+          <p className="mt-1 text-xs text-[var(--muted)]">
+            Tahap yang dinilai belum sesuai. Mengikuti periode bila dipilih.
+          </p>
+          {!lowCauses ? (
+            <div className="mt-4 rounded-lg border border-dashed border-[var(--border)] bg-[var(--surface-subtle)] p-4 text-xs text-[var(--muted)]">
+              Muat Respons Form terlebih dahulu di tab <strong>Respons Form</strong> untuk melihat
+              penyebab.
+            </div>
+          ) : (
+            <div className="mt-3 space-y-2.5">
+              <div className="text-xs font-medium text-[var(--accent)]">
+                {lowCauses.withR} dari {lowCauses.total} respons menyebut tahap belum sesuai
+              </div>
+              {lowCauses.list.length === 0 ? (
+                <div className="py-6 text-center text-xs text-[var(--muted)]">Belum ada data.</div>
+              ) : (
+                lowCauses.list.map((item) => (
+                  <div
+                    key={item.label}
+                    title={`${item.label}: ${item.count}`}
+                    className="grid grid-cols-[minmax(0,145px)_1fr_44px] items-center gap-2.5 text-xs"
+                  >
+                    <span className="truncate font-medium text-[var(--text)]">{item.label}</span>
+                    <div className="border-l border-[var(--border)]">
+                      <div
+                        className="h-3 rounded-r bg-[var(--warning)] transition-all"
+                        style={{ width: `${(item.count / lowCauses.max) * 100}%` }}
+                      />
+                    </div>
+                    <span className="text-right font-mono-num text-[11px] font-bold text-[var(--text)]">
+                      {item.count}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Tickets per Agent L1 */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <h3 className="text-sm font-bold text-[var(--text)]">Jumlah tiket per Agent L1</h3>
+          <p className="mt-1 text-xs text-[var(--muted)]">
+            Panjang batang = jumlah tiket. Angka kanan: tiket · rata-rata rating.
+          </p>
+          <div className="mt-4 space-y-2.5">
+            {ticketsPerAgent.list.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[var(--muted)]">Belum ada data.</div>
+            ) : (
+              ticketsPerAgent.list.map((g) => (
+                <div
+                  key={g.label}
+                  title={`${g.label}: ${g.n.length} tiket, rata-rata ${fmtAvg(g.n)}`}
+                  className="grid grid-cols-[minmax(0,145px)_1fr_72px] items-center gap-2.5 text-xs"
+                >
+                  <span className="truncate font-medium text-[var(--text)]">{g.label}</span>
+                  <div className="border-l border-[var(--border)]">
+                    <div
+                      className="h-3 rounded-r bg-[var(--accent)] transition-all"
+                      style={{ width: `${(g.n.length / ticketsPerAgent.max) * 100}%` }}
+                    />
+                  </div>
+                  <span className="text-right font-mono-num text-[11px] text-[var(--muted)] whitespace-nowrap">
+                    <strong className="text-[var(--text)]">{g.n.length}</strong> · {fmtAvg(g.n)}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Tickets per Date */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <h3 className="text-sm font-bold text-[var(--text)]">Jumlah tiket per tanggal</h3>
+          <p className="mt-1 text-xs text-[var(--muted)]">
+            Berdasarkan tanggal tiket dibuat. Angka kanan: tiket · rata-rata rating.
+          </p>
+          <div className="mt-4 space-y-2.5">
+            {ticketsPerDate.list.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[var(--muted)]">Belum ada data.</div>
+            ) : (
+              ticketsPerDate.list.map((g) => (
+                <div
+                  key={g.label}
+                  title={`${g.label}: ${g.n.length} tiket, rata-rata ${fmtAvg(g.n)}`}
+                  className="grid grid-cols-[minmax(0,145px)_1fr_72px] items-center gap-2.5 text-xs"
+                >
+                  <span className="truncate font-mono-num font-medium text-[var(--text)]">
+                    {g.label}
+                  </span>
+                  <div className="border-l border-[var(--border)]">
+                    <div
+                      className="h-3 rounded-r bg-[var(--accent)] transition-all"
+                      style={{ width: `${(g.n.length / ticketsPerDate.max) * 100}%` }}
+                    />
+                  </div>
+                  <span className="text-right font-mono-num text-[11px] text-[var(--muted)] whitespace-nowrap">
+                    <strong className="text-[var(--text)]">{g.n.length}</strong> · {fmtAvg(g.n)}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
