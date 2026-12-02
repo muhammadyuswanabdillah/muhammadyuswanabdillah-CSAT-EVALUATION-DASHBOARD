@@ -197,6 +197,7 @@ export const STORAGE_KEYS = {
   FU_DAYS: 'csat_fu_days',
   SLA_HOURS: 'csat_sla_hours',
   HISTORY: 'csat_wa_history_v1',
+  SEEN_RESP: 'csat_wa_seen_resp_v1',
   PAGE_SIZE: 'csat_page_size',
 } as const;
 
@@ -220,6 +221,7 @@ export const STORE_LABELS: Record<string, string> = {
   csat_fu_days: 'Batas follow-up',
   csat_sla_hours: 'Batas SLA (jam)',
   csat_wa_history_v1: 'Riwayat aktivitas tiket',
+  csat_wa_seen_resp_v1: 'Notifikasi respons form terbaca',
   csat_page_size: 'Jumlah per halaman',
 };
 

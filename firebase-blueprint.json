@@ -1,0 +1,468 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile and active workspace preference for an authenticated dashboard user (PII isolated to owner).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+          "description": "Verified Google email address of the user."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name shown in collaborative activity logs."
+        },
+        "activeWorkspaceId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Last active shared team workspace ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": ["uid", "email", "displayName", "activeWorkspaceId", "createdAt", "updatedAt"]
+    },
+    "UserWorkspaceBookmark": {
+      "title": "UserWorkspaceBookmark",
+      "description": "Per-user bookmark of joined or created team workspaces for fast lookup without global collection listing.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenced workspace document ID."
+        },
+        "workspaceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Cached workspace display name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["leader", "pic"],
+          "description": "Role of this user inside the workspace."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when bookmarked."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["uid", "workspaceId", "workspaceName", "role", "joinedAt", "updatedAt"]
+    },
+    "TeamWorkspace": {
+      "title": "TeamWorkspace",
+      "description": "Shared real-time CSAT evaluation workspace synchronized across team PICs and Leaders.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Workspace ID matching the document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Workspace title (e.g., Tim CSAT L1 DMS)."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable Firebase Auth UID of workspace creator."
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of workspace creator."
+        },
+        "joinCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Team invite code required to join the workspace."
+        },
+        "sourceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Active dataset filename."
+        },
+        "rowCount": {
+          "type": "number",
+          "description": "Total number of tickets in the shared dataset."
+        },
+        "chunkCount": {
+          "type": "number",
+          "description": "Number of dataset chunk documents in /chunks."
+        },
+        "datasetVersion": {
+          "type": "number",
+          "description": "Monotonically incremented dataset revision number."
+        },
+        "target": {
+          "type": "number",
+          "description": "Target CSAT rating threshold (1 to 5)."
+        },
+        "fuDaysThreshold": {
+          "type": "number",
+          "description": "Follow-up reminder age threshold in days (1 to 30)."
+        },
+        "slaHoursThreshold": {
+          "type": "number",
+          "description": "Low-rating SLA breach threshold in hours (1 to 168)."
+        },
+        "template": {
+          "type": "string",
+          "maxLength": 10000,
+          "description": "Shared general WhatsApp template."
+        },
+        "tplLow": {
+          "type": "string",
+          "maxLength": 10000,
+          "description": "Shared WhatsApp template override for rating 1-2."
+        },
+        "tplMid": {
+          "type": "string",
+          "maxLength": 10000,
+          "description": "Shared WhatsApp template override for rating 3."
+        },
+        "tplFollowup": {
+          "type": "string",
+          "maxLength": 10000,
+          "description": "Shared WhatsApp follow-up reminder template."
+        },
+        "tplEmailSubject": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Shared follow-up email subject template."
+        },
+        "tplEmailBody": {
+          "type": "string",
+          "maxLength": 10000,
+          "description": "Shared follow-up email body template."
+        },
+        "respUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Shared Google Sheet URL for Form Responses."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of workspace creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of teammate who last updated workspace settings or dataset."
+        },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of teammate who made the latest workspace update."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "ownerId",
+        "ownerName",
+        "joinCode",
+        "sourceName",
+        "rowCount",
+        "chunkCount",
+        "datasetVersion",
+        "target",
+        "fuDaysThreshold",
+        "slaHoursThreshold",
+        "template",
+        "tplLow",
+        "tplMid",
+        "tplFollowup",
+        "tplEmailSubject",
+        "tplEmailBody",
+        "respUrl",
+        "createdAt",
+        "updatedAt",
+        "updatedByUid",
+        "updatedByName"
+      ]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Authorized teammate membership and live presence state inside a shared workspace (no PII fields).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the member."
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent workspace ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Member display name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["leader", "pic"],
+          "description": "Access role inside the workspace."
+        },
+        "joinCodeUsed": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Invite code verified against parent workspace during join."
+        },
+        "activeTab": {
+          "type": "string",
+          "enum": ["tickets", "chart", "resp", "tpl", "phone", "guide"],
+          "description": "Current tab being viewed by this teammate."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user joined."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest heartbeat/presence update."
+        }
+      },
+      "required": [
+        "uid",
+        "workspaceId",
+        "displayName",
+        "role",
+        "joinCodeUsed",
+        "activeTab",
+        "joinedAt",
+        "lastSeenAt"
+      ]
+    },
+    "TicketCollabState": {
+      "title": "TicketCollabState",
+      "description": "Real-time collaborative follow-up state, notes, contact overrides, and activity log for a single CSAT ticket.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent workspace ID."
+        },
+        "ticketNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Original Ticket No string."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Belum", "Dikirim", "Dibalas", "Selesai"],
+          "description": "Current follow-up status."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "Follow-up note for this ticket."
+        },
+        "sentAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Last WA/Email send stamp (DD/MM HH:mm)."
+        },
+        "via": {
+          "type": "string",
+          "enum": ["", "email"],
+          "description": "Delivery channel indicator."
+        },
+        "phoneOverride": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Corrected recipient WhatsApp number."
+        },
+        "nameOverride": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Corrected requestor display name."
+        },
+        "history": {
+          "type": "array",
+          "description": "Bounded activity log entries (max 30 items, native objects with id, at, type, detail, actorName)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last change."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of teammate who last updated this ticket."
+        },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of teammate who last updated this ticket."
+        }
+      },
+      "required": [
+        "workspaceId",
+        "ticketNo",
+        "status",
+        "note",
+        "sentAt",
+        "via",
+        "phoneOverride",
+        "nameOverride",
+        "history",
+        "updatedAt",
+        "updatedByUid",
+        "updatedByName"
+      ]
+    },
+    "WorkspaceDatasetChunk": {
+      "title": "WorkspaceDatasetChunk",
+      "description": "Bounded slice of imported CSAT ticket rows (up to 150 rows per document) synchronized across workspace teammates.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent workspace ID."
+        },
+        "chunkIndex": {
+          "type": "number",
+          "description": "Zero-based index of this dataset slice."
+        },
+        "datasetVersion": {
+          "type": "number",
+          "description": "Dataset version matching parent workspace."
+        },
+        "rows": {
+          "type": "array",
+          "description": "Array of TicketRow maps (1 to 150 entries)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of upload."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of teammate who uploaded the dataset."
+        }
+      },
+      "required": [
+        "workspaceId",
+        "chunkIndex",
+        "datasetVersion",
+        "rows",
+        "updatedAt",
+        "updatedByUid"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and active workspace preference."
+    },
+    "/users/{userId}/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/UserWorkspaceBookmark" },
+      "description": "Owner-only list of joined team workspaces."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/TeamWorkspace" },
+      "description": "Shared team CSAT workspace configuration and metadata."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Workspace member authorization & live presence records."
+    },
+    "/workspaces/{workspaceId}/tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/TicketCollabState" },
+      "description": "Per-ticket collaborative follow-up state, notes, and activity logs."
+    },
+    "/workspaces/{workspaceId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDatasetChunk" },
+      "description": "Chunked shared ticket dataset rows."
+    }
+  }
+}

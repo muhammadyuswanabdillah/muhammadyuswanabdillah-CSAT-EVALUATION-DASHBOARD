@@ -15,6 +15,9 @@ import {
   CheckCircle2,
   FileText,
   Layers,
+  BellRing,
+  ArrowRight,
+  Check,
 } from 'lucide-react';
 import { STORE_LABELS } from '../data/defaults';
 import type {
@@ -29,6 +32,7 @@ import type {
   ToastMessage,
 } from '../types/csat';
 import {
+  findMatchedTicketsForResp,
   fmtDate,
   formatKB,
   getStorageStats,
@@ -39,6 +43,8 @@ import {
   normPhone,
   phoneOf,
   ratingOf,
+  respFingerprint,
+  splitTahap,
   statusOf,
   validPhone,
 } from '../utils/csatHelpers';
@@ -239,7 +245,7 @@ export const ResponseDetailModal: React.FC<ResponseDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[56] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -800,8 +806,13 @@ export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
                         <div className="text-xs font-medium text-[var(--text)] whitespace-pre-wrap break-words">
                           {item.detail}
                         </div>
-                        <div className="mt-0.5 font-mono-num text-[11px] text-[var(--muted)]">
-                          {item.at}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono-num text-[11px] text-[var(--muted)]">
+                          <span>{item.at}</span>
+                          {item.actorName && (
+                            <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[var(--accent)]">
+                              oleh {item.actorName}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -809,6 +820,276 @@ export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
                 })}
               </div>
             )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ===== 8. Form Response Filled Notification Modal ===== */
+interface FormResponseNotificationModalProps {
+  open: boolean;
+  items: FormResponse[];
+  unseenKeys: Set<string>;
+  rows: TicketRow[];
+  respMap: RespColMap;
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  onMarkSeenAndClose: () => void;
+  onRemindLater: () => void;
+  onGoToRespTab: () => void;
+  onOpenDetail: (item: FormResponse) => void;
+  onMarkTicketsStatus: (tickets: TicketRow[], status: TicketStatus) => void;
+}
+
+export const FormResponseNotificationModal: React.FC<FormResponseNotificationModalProps> = ({
+  open,
+  items,
+  unseenKeys,
+  rows,
+  respMap,
+  statuses,
+  sent,
+  onMarkSeenAndClose,
+  onRemindLater,
+  onGoToRespTab,
+  onOpenDetail,
+  onMarkTicketsStatus,
+}) => {
+  if (!open || items.length === 0) return null;
+
+  const enriched = items
+    .map((item) => {
+      const fp = respFingerprint(item, respMap);
+      const isNew = unseenKeys.has(fp);
+      const matchedTickets = findMatchedTicketsForResp(item, rows, respMap);
+      const pendingTickets = matchedTickets.filter((t) => {
+        const st = statusOf(t, statuses, sent);
+        return st === 'Belum' || st === 'Dikirim';
+      });
+      return { item, fp, isNew, matchedTickets, pendingTickets };
+    })
+    .sort((a, b) => {
+      if (a.isNew !== b.isNew) return a.isNew ? -1 : 1;
+      if (a.matchedTickets.length !== b.matchedTickets.length) {
+        return b.matchedTickets.length - a.matchedTickets.length;
+      }
+      return (b.item.d?.getTime() || 0) - (a.item.d?.getTime() || 0);
+    });
+
+  const newCount = enriched.filter((e) => e.isNew).length;
+  const matchedEntries = enriched.filter((e) => e.matchedTickets.length > 0);
+  const allPendingMatchedTickets = Array.from(
+    new Map(
+      matchedEntries
+        .flatMap((e) => e.pendingTickets)
+        .map((t) => [t['Ticket No'], t] as const)
+    ).values()
+  );
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onRemindLater();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Notifikasi Respons Form Sudah Isi"
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] bg-[var(--accent-soft)]/45 px-5 py-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm">
+              <BellRing className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-extrabold text-[var(--text)]">
+                {newCount > 0
+                  ? `${newCount} Respons Form Baru Terdeteksi`
+                  : `${items.length} Respons Form Sudah Mengisi`}
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                Total <strong className="text-[var(--text)]">{items.length}</strong> respons form
+                masuk ·{' '}
+                <strong className="text-[var(--success)]">{matchedEntries.length}</strong> cocok
+                dengan tiket CSAT aktif
+                {allPendingMatchedTickets.length > 0 && (
+                  <>
+                    {' '}
+                    ·{' '}
+                    <strong className="text-[var(--warning)]">
+                      {allPendingMatchedTickets.length} tiket belum ditandai Dibalas/Selesai
+                    </strong>
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onRemindLater}
+            aria-label="Tutup popup notifikasi"
+            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)] shrink-0"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {allPendingMatchedTickets.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--warning-soft)]/50 px-5 py-2.5 text-xs">
+            <span className="font-medium text-[var(--text)]">
+              Ada <strong>{allPendingMatchedTickets.length}</strong> tiket yang sudah mengisi form
+              tetapi statusnya masih <em>Belum</em> / <em>Dikirim</em>.
+            </span>
+            <button
+              type="button"
+              onClick={() => onMarkTicketsStatus(allPendingMatchedTickets, 'Dibalas')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] whitespace-nowrap"
+            >
+              <Check className="h-3.5 w-3.5" />
+              Tandai Semua Sudah Dibalas ({allPendingMatchedTickets.length})
+            </button>
+          </div>
+        )}
+
+        <div className="flex-1 space-y-2.5 overflow-y-auto p-5">
+          {enriched.map(({ item, fp, isNew, matchedTickets, pendingTickets }) => {
+            const kode = gVal(item, respMap, 'kode') || '–';
+            const nama = gVal(item, respMap, 'nama');
+            const alasan = gVal(item, respMap, 'alasan');
+            const tahaps = splitTahap(gVal(item, respMap, 'tahap'));
+            const ts = respMap.ts >= 0 ? item.v[respMap.ts] : '';
+            const shortAlasan =
+              alasan.length > 160 ? alasan.slice(0, 160).replace(/\s+\S*$/, '') + ' …' : alasan;
+
+            return (
+              <div
+                key={fp}
+                className={`rounded-xl border p-3.5 space-y-2 transition-colors ${
+                  isNew
+                    ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)]/25'
+                    : 'border-[var(--border)] bg-[var(--surface-subtle)]'
+                }`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isNew && (
+                        <span className="rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--accent-fg)]">
+                          Baru
+                        </span>
+                      )}
+                      <span className="font-mono-num text-xs font-bold text-[var(--text)]">
+                        {kode}
+                      </span>
+                      {nama && (
+                        <span className="text-xs font-semibold text-[var(--text)]">– {nama}</span>
+                      )}
+                      {ts && (
+                        <span className="font-mono-num text-[11px] text-[var(--muted)]">
+                          · {ts}
+                        </span>
+                      )}
+                    </div>
+
+                    {matchedTickets.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {matchedTickets.map((t) => {
+                          const st = statusOf(t, statuses, sent);
+                          return (
+                            <span
+                              key={t['Ticket No']}
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono-num text-[11px] font-semibold ${
+                                st === 'Selesai' || st === 'Dibalas'
+                                  ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                                  : 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                              }`}
+                            >
+                              <CheckCircle2 className="h-3 w-3" />
+                              {t['Ticket No']} ({st})
+                            </span>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-[var(--muted)]">
+                        Belum cocok dengan tiket di dataset aktif
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {pendingTickets.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onMarkTicketsStatus(pendingTickets, 'Dibalas')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--success)] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
+                      >
+                        <Check className="h-3 w-3" />
+                        Tandai Dibalas
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onOpenDetail(item)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    >
+                      <FileText className="h-3 w-3" />
+                      Detail
+                    </button>
+                  </div>
+                </div>
+
+                {shortAlasan && (
+                  <p className="text-xs text-[var(--text)] leading-relaxed">“{shortAlasan}”</p>
+                )}
+
+                {tahaps.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {tahaps.map((t, idx) => (
+                      <span
+                        key={idx}
+                        className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--warning)]"
+                      >
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
+          <button
+            type="button"
+            onClick={onRemindLater}
+            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            Ingatkan nanti
+          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onGoToRespTab}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              Buka Tab Respons Form
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onMarkSeenAndClose}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Tandai Sudah Dibaca
+            </button>
           </div>
         </div>
       </div>

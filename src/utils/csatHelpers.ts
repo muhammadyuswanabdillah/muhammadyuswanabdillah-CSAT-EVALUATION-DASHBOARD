@@ -663,16 +663,80 @@ export function splitTahap(s: string): string[] {
     .filter(Boolean);
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isDateValidForTicket(x: FormResponse, t: TicketRow): boolean {
+  const td = parseTicketDate(t['Date']);
+  return !td || !x.d || x.d >= td;
+}
+
+function codeMentionedInTicket(code: string, t: TicketRow): boolean {
+  if (!code || code.length < 5) return false;
+  const hay = [t['Description'], t['Root Cause'], t['Resolution']]
+    .map((v) => String(v || ''))
+    .join(' ');
+  if (!hay.trim()) return false;
+  const re = new RegExp(`(?:^|[^0-9A-Za-z])${escapeRegExp(code)}(?:$|[^0-9A-Za-z])`, 'i');
+  return re.test(hay);
+}
+
+function emailMatchesTicket(x: FormResponse, t: TicketRow, respMap: RespColMap): boolean {
+  const respEmail = gVal(x, respMap, 'email').toLowerCase();
+  if (!respEmail) return false;
+  return emailsOf(t).some((e) => e.toLowerCase() === respEmail);
+}
+
+function isInternalOrParentClient(t: TicketRow): boolean {
+  const code = String(t['Client Code'] || '').trim();
+  const name = String(t['Client Name'] || '').toUpperCase();
+  return !code || code === '15000432' || name.includes('UNILEVER');
+}
+
+function matchesDirectOrMentioned(
+  x: FormResponse,
+  t: TicketRow,
+  respMap: RespColMap
+): boolean {
+  if (!isDateValidForTicket(x, t)) return false;
+  const respCode = gVal(x, respMap, 'kode');
+  const ticketCode = String(t['Client Code'] || '').trim();
+  if (respCode && ticketCode === respCode) return true;
+  if (respCode && emailMatchesTicket(x, t, respMap) && codeMentionedInTicket(respCode, t)) {
+    return true;
+  }
+  return false;
+}
+
+function matchesTicketWithContext(
+  x: FormResponse,
+  t: TicketRow,
+  respMap: RespColMap,
+  allRows?: TicketRow[]
+): boolean {
+  if (matchesDirectOrMentioned(x, t, respMap)) return true;
+  if (!isDateValidForTicket(x, t) || !emailMatchesTicket(x, t, respMap)) return false;
+
+  const respCode = gVal(x, respMap, 'kode');
+  const allowEmailFallback = !respCode || isInternalOrParentClient(t);
+  if (!allowEmailFallback) return false;
+
+  if (allRows && allRows.some((other) => matchesDirectOrMentioned(x, other, respMap))) {
+    return false;
+  }
+  return true;
+}
+
 export function findMatches(
   r: TicketRow,
   resp: FormResponse[],
-  respMap: RespColMap
+  respMap: RespColMap,
+  allRows?: TicketRow[]
 ): FormResponse[] {
-  if (!resp.length || respMap.kode < 0) return [];
-  const code = String(r['Client Code']).trim();
-  const td = parseTicketDate(r['Date']);
+  if (!resp.length) return [];
   return resp
-    .filter((x) => gVal(x, respMap, 'kode') === code && (!td || !x.d || x.d >= td))
+    .filter((x) => matchesTicketWithContext(x, r, respMap, allRows))
     .sort((a, b) => (b.d?.getTime() || 0) - (a.d?.getTime() || 0));
 }
 
@@ -681,14 +745,24 @@ export function respMatchesTicket(
   rows: TicketRow[],
   respMap: RespColMap
 ): boolean {
-  const code = gVal(x, respMap, 'kode');
-  return (
-    !!code &&
-    rows.some((t) => {
-      const td = parseTicketDate(t['Date']);
-      return String(t['Client Code']).trim() === code && (!td || !x.d || x.d >= td);
-    })
-  );
+  return rows.some((t) => matchesTicketWithContext(x, t, respMap, rows));
+}
+
+export function findMatchedTicketsForResp(
+  x: FormResponse,
+  rows: TicketRow[],
+  respMap: RespColMap
+): TicketRow[] {
+  return rows.filter((t) => matchesTicketWithContext(x, t, respMap, rows));
+}
+
+export function respFingerprint(x: FormResponse, respMap: RespColMap): string {
+  const ts = respMap.ts >= 0 ? String(x.v[respMap.ts] || '').trim() : '';
+  const kode = gVal(x, respMap, 'kode');
+  const email = gVal(x, respMap, 'email').toLowerCase();
+  const alasan = gVal(x, respMap, 'alasan').slice(0, 60);
+  const key = `${ts}|${kode}|${email}|${alasan}`;
+  return key === '|||' ? `row-${x.i}` : key;
 }
 
 export function sheetRef(url: string): { id: string; gid: string } | null {

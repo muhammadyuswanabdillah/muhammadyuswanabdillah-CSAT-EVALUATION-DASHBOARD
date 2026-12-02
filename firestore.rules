@@ -1,0 +1,371 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===== Global Primitives & Helpers =====
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidWorkspaceId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidJoinCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 32 && code.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // ===== Workspace Membership Helpers (Master Gate) =====
+    function memberPath(workspaceId, uid) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(uid);
+    }
+
+    function workspacePath(workspaceId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId);
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return isVerified() && exists(memberPath(workspaceId, request.auth.uid));
+    }
+
+    function isWorkspaceLeader(workspaceId) {
+      return isWorkspaceMember(workspaceId) && (
+        get(memberPath(workspaceId, request.auth.uid)).data.role == 'leader' ||
+        get(workspacePath(workspaceId)).data.ownerId == request.auth.uid
+      );
+    }
+
+    // ===== Entity Validation Blueprints =====
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'activeWorkspaceId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'activeWorkspaceId', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.activeWorkspaceId is string && data.activeWorkspaceId.size() <= 128
+        && data.activeWorkspaceId.matches('^[a-zA-Z0-9_\\-]*$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserBookmark(data, userId, workspaceId) {
+      return data.keys().hasAll(['uid', 'workspaceId', 'workspaceName', 'role', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'workspaceId', 'workspaceName', 'role', 'joinedAt', 'updatedAt'])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.workspaceId == workspaceId
+        && isValidWorkspaceId(data.workspaceId)
+        && data.workspaceName is string && data.workspaceName.size() >= 2 && data.workspaceName.size() <= 80
+        && data.role in ['leader', 'pic']
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'name', 'ownerId', 'ownerName', 'joinCode', 'sourceName',
+          'rowCount', 'chunkCount', 'datasetVersion',
+          'target', 'fuDaysThreshold', 'slaHoursThreshold',
+          'template', 'tplLow', 'tplMid', 'tplFollowup',
+          'tplEmailSubject', 'tplEmailBody', 'respUrl',
+          'createdAt', 'updatedAt', 'updatedByUid', 'updatedByName'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'ownerId', 'ownerName', 'joinCode', 'sourceName',
+          'rowCount', 'chunkCount', 'datasetVersion',
+          'target', 'fuDaysThreshold', 'slaHoursThreshold',
+          'template', 'tplLow', 'tplMid', 'tplFollowup',
+          'tplEmailSubject', 'tplEmailBody', 'respUrl',
+          'createdAt', 'updatedAt', 'updatedByUid', 'updatedByName'
+        ])
+        && data.id == workspaceId
+        && isValidWorkspaceId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && isValidJoinCode(data.joinCode)
+        && data.sourceName is string && data.sourceName.size() >= 1 && data.sourceName.size() <= 160
+        && (data.rowCount is int || data.rowCount is float) && data.rowCount >= 0 && data.rowCount <= 50000
+        && (data.chunkCount is int || data.chunkCount is float) && data.chunkCount >= 0 && data.chunkCount <= 500
+        && (data.datasetVersion is int || data.datasetVersion is float) && data.datasetVersion >= 0
+        && (data.target is int || data.target is float) && data.target >= 1 && data.target <= 5
+        && (data.fuDaysThreshold is int || data.fuDaysThreshold is float) && data.fuDaysThreshold >= 1 && data.fuDaysThreshold <= 30
+        && (data.slaHoursThreshold is int || data.slaHoursThreshold is float) && data.slaHoursThreshold >= 1 && data.slaHoursThreshold <= 168
+        && data.template is string && data.template.size() <= 10000
+        && data.tplLow is string && data.tplLow.size() <= 10000
+        && data.tplMid is string && data.tplMid.size() <= 10000
+        && data.tplFollowup is string && data.tplFollowup.size() <= 10000
+        && data.tplEmailSubject is string && data.tplEmailSubject.size() <= 500
+        && data.tplEmailBody is string && data.tplEmailBody.size() <= 10000
+        && data.respUrl is string && data.respUrl.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80;
+    }
+
+    function isValidMember(data, workspaceId, memberId) {
+      return data.keys().hasAll(['uid', 'workspaceId', 'displayName', 'role', 'joinCodeUsed', 'activeTab', 'joinedAt', 'lastSeenAt'])
+        && data.keys().hasOnly(['uid', 'workspaceId', 'displayName', 'role', 'joinCodeUsed', 'activeTab', 'joinedAt', 'lastSeenAt'])
+        && data.uid == memberId
+        && isValidId(data.uid)
+        && data.workspaceId == workspaceId
+        && isValidWorkspaceId(data.workspaceId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.role in ['leader', 'pic']
+        && isValidJoinCode(data.joinCodeUsed)
+        && data.activeTab in ['tickets', 'chart', 'resp', 'tpl', 'phone', 'guide']
+        && data.joinedAt is timestamp
+        && data.lastSeenAt is timestamp;
+    }
+
+    function isValidTicketCollab(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId', 'ticketNo', 'status', 'note', 'sentAt', 'via',
+          'phoneOverride', 'nameOverride', 'history', 'updatedAt', 'updatedByUid', 'updatedByName'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId', 'ticketNo', 'status', 'note', 'sentAt', 'via',
+          'phoneOverride', 'nameOverride', 'history', 'updatedAt', 'updatedByUid', 'updatedByName'
+        ])
+        && data.workspaceId == workspaceId
+        && isValidWorkspaceId(data.workspaceId)
+        && data.ticketNo is string && data.ticketNo.size() >= 1 && data.ticketNo.size() <= 120
+        && data.status in ['Belum', 'Dikirim', 'Dibalas', 'Selesai']
+        && data.note is string && data.note.size() <= 4000
+        && data.sentAt is string && data.sentAt.size() <= 40
+        && data.via in ['', 'email']
+        && data.phoneOverride is string && data.phoneOverride.size() <= 32
+        && data.nameOverride is string && data.nameOverride.size() <= 120
+        && data.history is list && data.history.size() <= 30
+        && (data.history.size() == 0 || data.history[0] is map)
+        && data.updatedAt is timestamp
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80;
+    }
+
+    function isValidDatasetChunk(data, workspaceId) {
+      return data.keys().hasAll(['workspaceId', 'chunkIndex', 'datasetVersion', 'rows', 'updatedAt', 'updatedByUid'])
+        && data.keys().hasOnly(['workspaceId', 'chunkIndex', 'datasetVersion', 'rows', 'updatedAt', 'updatedByUid'])
+        && data.workspaceId == workspaceId
+        && isValidWorkspaceId(data.workspaceId)
+        && (data.chunkIndex is int || data.chunkIndex is float) && data.chunkIndex >= 0 && data.chunkIndex <= 500
+        && (data.datasetVersion is int || data.datasetVersion is float) && data.datasetVersion >= 0
+        && data.rows is list && data.rows.size() >= 1 && data.rows.size() <= 150
+        && data.rows[0] is map
+        && data.updatedAt is timestamp
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid;
+    }
+
+    // ===== /users/{userId} (PII Isolated, Owner-Only) =====
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeWorkspaceId', 'updatedAt']);
+      allow delete: if false;
+
+      match /workspaces/{workspaceId} {
+        allow get: if isValidId(userId) && isValidWorkspaceId(workspaceId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidWorkspaceId(workspaceId)
+          && isOwner(userId)
+          && isValidUserBookmark(incoming(), userId, workspaceId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidWorkspaceId(workspaceId)
+          && isOwner(userId)
+          && isValidUserBookmark(incoming(), userId, workspaceId)
+          && incoming().uid == existing().uid
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['workspaceName', 'role', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidWorkspaceId(workspaceId) && isOwner(userId);
+      }
+    }
+
+    // ===== /workspaces/{workspaceId} =====
+    match /workspaces/{workspaceId} {
+      allow get: if isValidWorkspaceId(workspaceId) && isWorkspaceMember(workspaceId);
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidWorkspaceId(workspaceId)
+        && isVerified()
+        && isValidWorkspace(incoming(), workspaceId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(memberPath(workspaceId, request.auth.uid))
+        && getAfter(memberPath(workspaceId, request.auth.uid)).data.role == 'leader';
+
+      allow update: if isValidWorkspaceId(workspaceId)
+        && isWorkspaceMember(workspaceId)
+        && isValidWorkspace(incoming(), workspaceId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Workspace Leader manages workspace name, joinCode, dataset, thresholds, and templates
+          (isWorkspaceLeader(workspaceId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'joinCode', 'sourceName', 'rowCount', 'chunkCount', 'datasetVersion',
+              'target', 'fuDaysThreshold', 'slaHoursThreshold',
+              'template', 'tplLow', 'tplMid', 'tplFollowup',
+              'tplEmailSubject', 'tplEmailBody', 'respUrl',
+              'updatedAt', 'updatedByUid', 'updatedByName'
+            ])) ||
+          // Action 2: PIC member can upload new dataset or update templates/thresholds/sheet URL without changing workspace name or joinCode
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'sourceName', 'rowCount', 'chunkCount', 'datasetVersion',
+            'target', 'fuDaysThreshold', 'slaHoursThreshold',
+            'template', 'tplLow', 'tplMid', 'tplFollowup',
+            'tplEmailSubject', 'tplEmailBody', 'respUrl',
+            'updatedAt', 'updatedByUid', 'updatedByName'
+          ])
+        );
+
+      allow delete: if isValidWorkspaceId(workspaceId)
+        && isVerified()
+        && existing().ownerId == request.auth.uid;
+
+      // ===== /workspaces/{workspaceId}/members/{memberId} =====
+      match /members/{memberId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(memberId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspaceId == workspaceId;
+
+        allow create: if isValidWorkspaceId(workspaceId) && isValidId(memberId)
+          && isVerified()
+          && memberId == request.auth.uid
+          && isValidMember(incoming(), workspaceId, memberId)
+          && incoming().joinedAt == request.time
+          && incoming().lastSeenAt == request.time
+          && (
+            (incoming().role == 'leader'
+              && getAfter(workspacePath(workspaceId)).data.ownerId == request.auth.uid
+              && incoming().joinCodeUsed == getAfter(workspacePath(workspaceId)).data.joinCode) ||
+            (incoming().role == 'pic'
+              && exists(workspacePath(workspaceId))
+              && incoming().joinCodeUsed == get(workspacePath(workspaceId)).data.joinCode)
+          );
+
+        allow update: if isValidWorkspaceId(workspaceId) && isValidId(memberId)
+          && isWorkspaceMember(workspaceId)
+          && isValidMember(incoming(), workspaceId, memberId)
+          && incoming().uid == existing().uid
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().joinCodeUsed == existing().joinCodeUsed
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().lastSeenAt == request.time
+          && (
+            (memberId == request.auth.uid
+              && incoming().role == existing().role
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeTab', 'lastSeenAt'])) ||
+            (isWorkspaceLeader(workspaceId)
+              && memberId != get(workspacePath(workspaceId)).data.ownerId
+              && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'lastSeenAt']))
+          );
+
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(memberId)
+          && isWorkspaceMember(workspaceId)
+          && (
+            (memberId == request.auth.uid && memberId != get(workspacePath(workspaceId)).data.ownerId) ||
+            (isWorkspaceLeader(workspaceId) && memberId != get(workspacePath(workspaceId)).data.ownerId)
+          );
+      }
+
+      // ===== /workspaces/{workspaceId}/tickets/{ticketId} =====
+      match /tickets/{ticketId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(ticketId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspaceId == workspaceId;
+
+        allow create: if isValidWorkspaceId(workspaceId) && isValidId(ticketId)
+          && isWorkspaceMember(workspaceId)
+          && exists(workspacePath(workspaceId))
+          && isValidTicketCollab(incoming(), workspaceId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidWorkspaceId(workspaceId) && isValidId(ticketId)
+          && isWorkspaceMember(workspaceId)
+          && isValidTicketCollab(incoming(), workspaceId)
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().ticketNo == existing().ticketNo
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'note', 'sentAt', 'via', 'phoneOverride', 'nameOverride',
+            'history', 'updatedAt', 'updatedByUid', 'updatedByName'
+          ]);
+
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(ticketId)
+          && isWorkspaceLeader(workspaceId);
+      }
+
+      // ===== /workspaces/{workspaceId}/chunks/{chunkId} =====
+      match /chunks/{chunkId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(chunkId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspaceId == workspaceId;
+
+        allow create: if isValidWorkspaceId(workspaceId) && isValidId(chunkId)
+          && isWorkspaceMember(workspaceId)
+          && exists(workspacePath(workspaceId))
+          && isValidDatasetChunk(incoming(), workspaceId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidWorkspaceId(workspaceId) && isValidId(chunkId)
+          && isWorkspaceMember(workspaceId)
+          && isValidDatasetChunk(incoming(), workspaceId)
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().chunkIndex == existing().chunkIndex
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'datasetVersion', 'rows', 'updatedAt', 'updatedByUid'
+          ]);
+
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(chunkId)
+          && isWorkspaceMember(workspaceId);
+      }
+    }
+  }
+}

@@ -1,12 +1,10 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
-  getAuth,
   signInWithPopup,
   GoogleAuthProvider,
   onAuthStateChanged,
   type User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { auth } from './firebase';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/drive',
@@ -24,14 +22,16 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/drive.scripts',
 ];
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-const auth = getAuth(app);
-
-const provider = new GoogleAuthProvider();
-SCOPES.forEach((scope) => provider.addScope(scope));
-provider.setCustomParameters({
+const driveProvider = new GoogleAuthProvider();
+SCOPES.forEach((scope) => driveProvider.addScope(scope));
+driveProvider.setCustomParameters({
   prompt: 'select_account consent',
   include_granted_scopes: 'true',
+});
+
+const cloudProvider = new GoogleAuthProvider();
+cloudProvider.setCustomParameters({
+  prompt: 'select_account',
 });
 
 let isSigningIn = false;
@@ -56,6 +56,10 @@ export function initAuth(
   });
 }
 
+export function onCloudAuthChanged(callback: (user: User | null) => void) {
+  return onAuthStateChanged(auth, callback);
+}
+
 async function verifyDriveScope(accessToken: string): Promise<boolean> {
   try {
     const res = await fetch(
@@ -74,10 +78,20 @@ async function verifyDriveScope(accessToken: string): Promise<boolean> {
   }
 }
 
+export async function cloudSignIn(): Promise<User | null> {
+  isSigningIn = true;
+  try {
+    const result = await signInWithPopup(auth, cloudProvider);
+    return result.user;
+  } finally {
+    isSigningIn = false;
+  }
+}
+
 export async function googleSignIn(): Promise<{ user: User; accessToken: string } | null> {
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, driveProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error('Gagal mendapatkan akses Google Drive dari proses login.');

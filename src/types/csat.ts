@@ -112,7 +112,66 @@ export interface TicketActivityEntry {
   at: string;
   type: TicketActivityType;
   detail: string;
+  actorName?: string;
 }
 
 export type BulkNoteMode = 'append' | 'replace';
 
+export type WorkspaceRole = 'leader' | 'pic';
+
+export interface TeamWorkspaceMeta {
+  id: string;
+  name: string;
+  ownerId: string;
+  ownerName: string;
+  joinCode: string;
+  sourceName: string;
+  rowCount: number;
+  chunkCount: number;
+  datasetVersion: number;
+  target: number;
+  fuDaysThreshold: number;
+  slaHoursThreshold: number;
+  template: string;
+  tplLow: string;
+  tplMid: string;
+  tplFollowup: string;
+  tplEmailSubject: string;
+  tplEmailBody: string;
+  respUrl: string;
+  updatedAt?: Date | null;
+  updatedByUid: string;
+  updatedByName: string;
+}
+
+export interface WorkspaceMemberPresence {
+  uid: string;
+  workspaceId: string;
+  displayName: string;
+  role: WorkspaceRole;
+  joinCodeUsed: string;
+  activeTab: TabKey;
+  joinedAt?: Date | null;
+  lastSeenAt?: Date | null;
+}
+
+export interface UserWorkspaceBookmark {
+  uid: string;
+  workspaceId: string;
+  workspaceName: string;
+  role: WorkspaceRole;
+}
+
+export interface TicketCollabState {
+  workspaceId: string;
+  ticketNo: string;
+  status: TicketStatus;
+  note: string;
+  sentAt: string;
+  via: '' | 'email';
+  phoneOverride: string;
+  nameOverride: string;
+  history: TicketActivityEntry[];
+  updatedByUid: string;
+  updatedByName: string;
+}

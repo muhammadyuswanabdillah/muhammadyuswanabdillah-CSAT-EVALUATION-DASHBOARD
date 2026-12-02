@@ -29,6 +29,8 @@ import {
   SlidersHorizontal,
   Database,
   ChevronDown,
+  BellRing,
+  Users,
 } from 'lucide-react';
 import {
   ACCENT_OPTIONS,
@@ -64,6 +66,10 @@ import type {
   TicketRow,
   TicketStatus,
   ToastMessage,
+  TeamWorkspaceMeta,
+  UserWorkspaceBookmark,
+  WorkspaceMemberPresence,
+  WorkspaceRole,
 } from './types/csat';
 import {
   applyBackup,
@@ -76,6 +82,7 @@ import {
   detectDateOrder,
   emailsOf,
   filterAndSortTickets,
+  findMatchedTicketsForResp,
   findMatches,
   fromIso,
   gVal,
@@ -90,6 +97,7 @@ import {
   parseRespDate,
   phoneOf,
   readJSON,
+  respFingerprint,
   sheetRef,
   shrinkImage,
   statusOf,
@@ -107,6 +115,7 @@ import { PhonesTab } from './components/PhonesTab';
 import { GuideTab } from './components/GuideTab';
 import {
   ConfirmDialog,
+  FormResponseNotificationModal,
   PresentationModal,
   PreviewQueueModal,
   ResponseDetailModal,
@@ -115,6 +124,7 @@ import {
   ToastBar,
 } from './components/Modals';
 import { GoogleDriveModal } from './components/GoogleDriveModal';
+import { TeamCollabModal } from './components/TeamCollabModal';
 import { GitHubBannerModal } from './components/GitHubBannerModal';
 import {
   DEFAULT_GITHUB_BANNER_CONFIG,
@@ -124,11 +134,32 @@ import {
   type GitHubBannerConfig,
 } from './utils/githubBanners';
 import {
+  cloudSignIn,
   getAccessToken,
   googleSignIn,
   initAuth,
   logout,
+  onCloudAuthChanged,
 } from './utils/googleAuth';
+import { formatCloudError } from './utils/firebase';
+import {
+  collectTouchedTickets,
+  createTeamWorkspace,
+  ensureUserProfile,
+  fetchWorkspaceDatasetChunks,
+  joinTeamWorkspace,
+  leaveTeamWorkspace,
+  removeWorkspaceMember,
+  sanitizeDisplayName,
+  subscribeUserBookmarks,
+  subscribeWorkspace,
+  syncTicketStatesBatch,
+  syncWorkspaceDataset,
+  syncWorkspaceSettings,
+  updateMemberPresence,
+  updateMemberRole,
+  type TicketSyncInput,
+} from './utils/cloudWorkspace';
 import {
   createDriveDataset,
   deleteDriveDataset,
@@ -475,6 +506,29 @@ export default function App() {
   const [respMap, setRespMap] = useState<RespColMap>(EMPTY_RESP_MAP);
   const [respStatusMsg, setRespStatusMsg] = useState('');
   const [isLoadingSheet, setIsLoadingSheet] = useState(false);
+  const [seenRespKeys, setSeenRespKeys] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEYS.SEEN_RESP) || '[]');
+      return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const seenRespKeysRef = useRef<string[]>(seenRespKeys);
+  useEffect(() => {
+    seenRespKeysRef.current = seenRespKeys;
+  }, [seenRespKeys]);
+  const [respNotifOpen, setRespNotifOpen] = useState(false);
+
+  const unseenRespSet = useMemo(() => {
+    const seen = new Set(seenRespKeys);
+    const out = new Set<string>();
+    resp.forEach((item) => {
+      const fp = respFingerprint(item, respMap);
+      if (!seen.has(fp)) out.add(fp);
+    });
+    return out;
+  }, [resp, respMap, seenRespKeys]);
 
   // Modals & Toasts
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
@@ -507,6 +561,20 @@ export default function App() {
   const [syncedFingerprint, setSyncedFingerprint] = useState<string | null>(null);
   const [lastDriveSyncAt, setLastDriveSyncAt] = useState<Date | null>(null);
   const justSyncedRef = useRef(false);
+
+  // Real-Time Multi-User Cloud Collaboration State (Firestore)
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudCollabOpen, setCloudCollabOpen] = useState(false);
+  const [isSigningInCloud, setIsSigningInCloud] = useState(false);
+  const [isBusyCloud, setIsBusyCloud] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [activeWorkspaceMeta, setActiveWorkspaceMeta] = useState<TeamWorkspaceMeta | null>(null);
+  const [workspaceMembers, setWorkspaceMembers] = useState<WorkspaceMemberPresence[]>([]);
+  const [workspaceBookmarks, setWorkspaceBookmarks] = useState<UserWorkspaceBookmark[]>([]);
+  const loadedDatasetVersionRef = useRef<number>(-1);
+  const remoteNotifyCooldownRef = useRef<number>(0);
+  const noteSyncTimersRef = useRef<Record<string, number>>({});
 
   // Real-time WIB clock
   const [clockText, setClockText] = useState('');
@@ -612,10 +680,18 @@ export default function App() {
         }
         return;
       }
-      if (detailResp) setDetailResp(null);
+      if (detailResp) {
+        setDetailResp(null);
+        return;
+      }
+      if (respNotifOpen) {
+        setRespNotifOpen(false);
+        return;
+      }
       if (historyRow) setHistoryRow(null);
       if (storageOpen) setStorageOpen(false);
       if (driveOpen) setDriveOpen(false);
+      if (cloudCollabOpen) setCloudCollabOpen(false);
       if (githubBannerOpen) setGithubBannerOpen(false);
       if (dataMenuOpen) setDataMenuOpen(false);
       if (appearanceMenuOpen) setAppearanceMenuOpen(false);
@@ -630,9 +706,11 @@ export default function App() {
     confirmState,
     presentOpen,
     detailResp,
+    respNotifOpen,
     historyRow,
     storageOpen,
     driveOpen,
+    cloudCollabOpen,
     githubBannerOpen,
     dataMenuOpen,
     appearanceMenuOpen,
@@ -650,7 +728,7 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  /* ===== Google Auth Listener ===== */
+  /* ===== Google Auth Listener (Drive + Cloud Collaboration) ===== */
   useEffect(() => {
     const unsubscribe = initAuth(
       (u) => {
@@ -664,6 +742,521 @@ export default function App() {
     );
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unsubBookmarks: (() => void) | null = null;
+    const unsubAuth = onCloudAuthChanged((user) => {
+      if (unsubBookmarks) {
+        unsubBookmarks();
+        unsubBookmarks = null;
+      }
+      setCloudUser(user);
+      setCloudError(null);
+      if (!user) {
+        setWorkspaceBookmarks([]);
+        setActiveWorkspaceId(null);
+        setActiveWorkspaceMeta(null);
+        setWorkspaceMembers([]);
+        loadedDatasetVersionRef.current = -1;
+        return;
+      }
+
+      unsubBookmarks = subscribeUserBookmarks(
+        user.uid,
+        (items) => {
+          if (active) setWorkspaceBookmarks(items);
+        },
+        (err) => {
+          if (active) setCloudError(formatCloudError(err));
+        }
+      );
+
+      ensureUserProfile(user)
+        .then((savedWsId) => {
+          if (active && savedWsId) {
+            setActiveWorkspaceId(savedWsId);
+          }
+        })
+        .catch((err) => {
+          if (active) setCloudError(formatCloudError(err));
+        });
+    });
+
+    return () => {
+      active = false;
+      unsubAuth();
+      if (unsubBookmarks) unsubBookmarks();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!cloudUser || !activeWorkspaceId) {
+      setActiveWorkspaceMeta(null);
+      setWorkspaceMembers([]);
+      loadedDatasetVersionRef.current = -1;
+      return;
+    }
+
+    let cancelled = false;
+    const unsubscribe = subscribeWorkspace(activeWorkspaceId, {
+      onWorkspaceMeta: (meta) => {
+        if (cancelled) return;
+        setActiveWorkspaceMeta(meta);
+        setCloudError(null);
+
+        if (meta.target >= 1 && meta.target <= 5) {
+          setTarget((prev) => (prev !== meta.target ? meta.target : prev));
+          try {
+            localStorage.setItem(STORAGE_KEYS.TARGET, String(meta.target));
+          } catch {
+            // ignore
+          }
+        }
+        if (meta.fuDaysThreshold >= 1 && meta.fuDaysThreshold <= 30) {
+          setFuDaysThreshold((prev) =>
+            prev !== meta.fuDaysThreshold ? meta.fuDaysThreshold : prev
+          );
+          try {
+            localStorage.setItem(STORAGE_KEYS.FU_DAYS, String(meta.fuDaysThreshold));
+          } catch {
+            // ignore
+          }
+        }
+        if (meta.slaHoursThreshold >= 1 && meta.slaHoursThreshold <= 168) {
+          setSlaHoursThreshold((prev) =>
+            prev !== meta.slaHoursThreshold ? meta.slaHoursThreshold : prev
+          );
+          try {
+            localStorage.setItem(STORAGE_KEYS.SLA_HOURS, String(meta.slaHoursThreshold));
+          } catch {
+            // ignore
+          }
+        }
+        if (meta.template) {
+          setTemplate((prev) => (prev !== meta.template ? meta.template : prev));
+        }
+        setTplR((prev) =>
+          prev.low !== meta.tplLow || prev.mid !== meta.tplMid
+            ? { low: meta.tplLow, mid: meta.tplMid }
+            : prev
+        );
+        if (meta.tplFollowup) {
+          setTplFollowup((prev) => (prev !== meta.tplFollowup ? meta.tplFollowup : prev));
+        }
+        setTplEmail((prev) =>
+          prev.subject !== meta.tplEmailSubject || prev.body !== meta.tplEmailBody
+            ? {
+                subject: meta.tplEmailSubject || DEFAULT_EMAIL_SUBJECT,
+                body: meta.tplEmailBody || DEFAULT_EMAIL_BODY,
+              }
+            : prev
+        );
+        if (meta.respUrl) {
+          setRespUrl((prev) => (prev !== meta.respUrl ? meta.respUrl : prev));
+        }
+
+        if (
+          meta.datasetVersion > 0 &&
+          meta.chunkCount > 0 &&
+          meta.datasetVersion !== loadedDatasetVersionRef.current
+        ) {
+          loadedDatasetVersionRef.current = meta.datasetVersion;
+          fetchWorkspaceDatasetChunks(meta.id)
+            .then((cloudRows) => {
+              if (cancelled || !cloudRows.length) return;
+              setRows(cloudRows);
+              setSourceName(meta.sourceName);
+              writeJSON(STORAGE_KEYS.DATA, {
+                name: meta.sourceName,
+                rows: cloudRows,
+              });
+              if (meta.updatedByUid && meta.updatedByUid !== cloudUser.uid) {
+                notify(
+                  `Dataset diperbarui oleh ${meta.updatedByName}: ${meta.sourceName} (${cloudRows.length} baris)`,
+                  'info'
+                );
+              }
+            })
+            .catch((err) => {
+              if (!cancelled) setCloudError(formatCloudError(err));
+            });
+        }
+      },
+      onMembers: (members) => {
+        if (!cancelled) setWorkspaceMembers(members);
+      },
+      onTickets: (ticketDocs, remoteChanges) => {
+        if (cancelled) return;
+        const nextStatuses: Record<string, TicketStatus> = {};
+        const nextNotes: Record<string, string> = {};
+        const nextSent: Record<string, string> = {};
+        const nextVia: Record<string, string> = {};
+        const nextPhones: Record<string, string> = {};
+        const nextNames: Record<string, string> = {};
+        const nextHistory: Record<string, TicketActivityEntry[]> = {};
+
+        ticketDocs.forEach((docItem) => {
+          const k = docItem.ticketNo;
+          if (!k) return;
+          if (docItem.status && docItem.status !== 'Belum') nextStatuses[k] = docItem.status;
+          else if (docItem.status === 'Belum' && docItem.history.length > 0) {
+            nextStatuses[k] = 'Belum';
+          }
+          if (docItem.note.trim()) nextNotes[k] = docItem.note;
+          if (docItem.sentAt) nextSent[k] = docItem.sentAt;
+          if (docItem.via === 'email') nextVia[k] = 'email';
+          if (docItem.phoneOverride) nextPhones[k] = docItem.phoneOverride;
+          if (docItem.nameOverride) nextNames[k] = docItem.nameOverride;
+          if (docItem.history.length > 0) nextHistory[k] = docItem.history;
+        });
+
+        setStatuses(nextStatuses);
+        setNotes(nextNotes);
+        setSent(nextSent);
+        setVia(nextVia);
+        setPhones(nextPhones);
+        setNames(nextNames);
+        setHistory(nextHistory);
+
+        writeJSON(STORAGE_KEYS.STATUS, nextStatuses);
+        writeJSON(STORAGE_KEYS.NOTE, nextNotes);
+        writeJSON(STORAGE_KEYS.SENT, nextSent);
+        writeJSON(STORAGE_KEYS.VIA, nextVia);
+        writeJSON(STORAGE_KEYS.PHONE, nextPhones);
+        writeJSON(STORAGE_KEYS.NAME, nextNames);
+        writeJSON(STORAGE_KEYS.HISTORY, nextHistory);
+
+        const foreign = remoteChanges.filter(
+          (c) => c.updatedByUid && c.updatedByUid !== cloudUser.uid
+        );
+        if (foreign.length > 0 && Date.now() - remoteNotifyCooldownRef.current > 3500) {
+          remoteNotifyCooldownRef.current = Date.now();
+          const actor = foreign[0].updatedByName || 'Rekan tim';
+          notify(
+            foreign.length === 1
+              ? `Pembaruan real-time oleh ${actor} (${foreign[0].ticketNo})`
+              : `${foreign.length} tiket diperbarui real-time oleh ${actor}`,
+            'info'
+          );
+        }
+      },
+      onError: (err) => {
+        if (cancelled) return;
+        const msg = formatCloudError(err);
+        setCloudError(msg);
+        if (/Akses ditolak/i.test(msg)) {
+          setActiveWorkspaceId(null);
+          setActiveWorkspaceMeta(null);
+          ensureUserProfile(cloudUser, '').catch(() => {});
+        }
+      },
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      Object.values(noteSyncTimersRef.current).forEach((id) => window.clearTimeout(id));
+      noteSyncTimersRef.current = {};
+    };
+  }, [cloudUser, activeWorkspaceId, notify]);
+
+  useEffect(() => {
+    if (!cloudUser || !activeWorkspaceId || !activeWorkspaceMeta) return;
+    const isMember = workspaceMembers.some((m) => m.uid === cloudUser.uid);
+    if (!isMember) return;
+
+    updateMemberPresence(activeWorkspaceId, cloudUser, activeTab).catch(() => {});
+    const timer = window.setInterval(() => {
+      updateMemberPresence(activeWorkspaceId, cloudUser, activeTab).catch(() => {});
+    }, 45000);
+    return () => window.clearInterval(timer);
+  }, [cloudUser, activeWorkspaceId, activeWorkspaceMeta, activeTab, workspaceMembers]);
+
+  const pushTicketsToCloud = useCallback(
+    (items: TicketSyncInput[]) => {
+      if (!cloudUser || !activeWorkspaceId || !items.length) return;
+      syncTicketStatesBatch(activeWorkspaceId, cloudUser, items).catch((err) => {
+        const msg = formatCloudError(err);
+        setCloudError(msg);
+        notify(`Gagal sinkron ke Cloud: ${msg}`, 'error');
+      });
+    },
+    [cloudUser, activeWorkspaceId, notify]
+  );
+
+  const handleCloudSignIn = async () => {
+    setIsSigningInCloud(true);
+    setCloudError(null);
+    try {
+      const user = await cloudSignIn();
+      if (user) {
+        setCloudUser(user);
+        notify(`Masuk Cloud sebagai ${sanitizeDisplayName(user)}`, 'success');
+      }
+    } catch (err) {
+      const msg = formatCloudError(err);
+      setCloudError(msg);
+      notify(msg, 'error');
+    } finally {
+      setIsSigningInCloud(false);
+    }
+  };
+
+  const handleCloudSignOut = async () => {
+    await logout();
+    setCloudUser(null);
+    setGoogleUser(null);
+    setNeedsDriveAuth(true);
+    setActiveWorkspaceId(null);
+    setActiveWorkspaceMeta(null);
+    setWorkspaceMembers([]);
+    setWorkspaceBookmarks([]);
+    loadedDatasetVersionRef.current = -1;
+    notify('Keluar dari sesi akun Google', 'info');
+  };
+
+  const handleCreateCloudWorkspace = async (params: {
+    name: string;
+    workspaceId: string;
+    joinCode: string;
+    carryLocalData: boolean;
+  }) => {
+    if (!cloudUser) return;
+    setIsBusyCloud(true);
+    setCloudError(null);
+    try {
+      await createTeamWorkspace({
+        user: cloudUser,
+        workspaceId: params.workspaceId,
+        name: params.name,
+        joinCode: params.joinCode,
+        sourceName,
+        rows,
+        target,
+        fuDaysThreshold,
+        slaHoursThreshold,
+        template,
+        tplLow: tplR.low,
+        tplMid: tplR.mid,
+        tplFollowup,
+        tplEmailSubject: tplEmail.subject,
+        tplEmailBody: tplEmail.body,
+        respUrl,
+        statuses,
+        notes,
+        sent,
+        via,
+        phones,
+        names,
+        history,
+        carryLocalData: params.carryLocalData,
+      });
+      loadedDatasetVersionRef.current = params.carryLocalData && rows.length ? 1 : 0;
+      setActiveWorkspaceId(params.workspaceId.trim());
+      notify(`Ruang kerja "${params.name}" aktif & tersinkron real-time`, 'success');
+    } catch (err) {
+      const msg = formatCloudError(err);
+      setCloudError(msg);
+      notify(msg, 'error');
+    } finally {
+      setIsBusyCloud(false);
+    }
+  };
+
+  const handleJoinCloudWorkspace = async (workspaceId: string, joinCode: string) => {
+    if (!cloudUser) return;
+    setIsBusyCloud(true);
+    setCloudError(null);
+    try {
+      const meta = await joinTeamWorkspace(cloudUser, workspaceId, joinCode);
+      loadedDatasetVersionRef.current = -1;
+      setActiveWorkspaceId(meta.id);
+      notify(`Bergabung ke ruang kerja "${meta.name}"`, 'success');
+    } catch (err) {
+      const msg = formatCloudError(err);
+      setCloudError(msg);
+      notify(msg, 'error');
+    } finally {
+      setIsBusyCloud(false);
+    }
+  };
+
+  const handleSelectCloudWorkspace = async (workspaceId: string) => {
+    if (!cloudUser) return;
+    setIsBusyCloud(true);
+    setCloudError(null);
+    try {
+      loadedDatasetVersionRef.current = -1;
+      await ensureUserProfile(cloudUser, workspaceId);
+      setActiveWorkspaceId(workspaceId);
+      notify('Menghubungkan ke ruang kerja tim…', 'info');
+    } catch (err) {
+      const msg = formatCloudError(err);
+      setCloudError(msg);
+      notify(msg, 'error');
+    } finally {
+      setIsBusyCloud(false);
+    }
+  };
+
+  const handleDisconnectCloudWorkspace = async () => {
+    if (!cloudUser) return;
+    setIsBusyCloud(true);
+    try {
+      await ensureUserProfile(cloudUser, '');
+      setActiveWorkspaceId(null);
+      setActiveWorkspaceMeta(null);
+      setWorkspaceMembers([]);
+      loadedDatasetVersionRef.current = -1;
+      notify('Koneksi ruang kerja ditutup sementara (data tetap tersimpan di Cloud)', 'info');
+    } catch (err) {
+      notify(formatCloudError(err), 'error');
+    } finally {
+      setIsBusyCloud(false);
+    }
+  };
+
+  const handleLeaveCloudWorkspace = (workspaceId: string, isOwnerUser: boolean) => {
+    setConfirmState({
+      title: 'Tinggalkan Ruang Kerja Tim',
+      message: 'Anda tidak lagi akan menerima pembaruan real-time dari ruang kerja ini hingga bergabung kembali dengan kode gabung. Lanjutkan?',
+      confirmLabel: 'Tinggalkan',
+      destructive: true,
+      onConfirm: async () => {
+        if (!cloudUser) return;
+        setIsBusyCloud(true);
+        try {
+          await leaveTeamWorkspace(cloudUser, workspaceId, isOwnerUser);
+          setActiveWorkspaceId(null);
+          setActiveWorkspaceMeta(null);
+          setWorkspaceMembers([]);
+          loadedDatasetVersionRef.current = -1;
+          notify('Anda telah keluar dari ruang kerja tim', 'info');
+        } catch (err) {
+          notify(formatCloudError(err), 'error');
+        } finally {
+          setIsBusyCloud(false);
+        }
+      },
+    });
+  };
+
+  const handlePushLocalDatasetToCloud = async () => {
+    if (!cloudUser || !activeWorkspaceMeta) return;
+    setIsBusyCloud(true);
+    setCloudError(null);
+    try {
+      const nextVer = await syncWorkspaceDataset(
+        activeWorkspaceMeta.id,
+        cloudUser,
+        sourceName,
+        rows,
+        activeWorkspaceMeta.chunkCount,
+        activeWorkspaceMeta.datasetVersion
+      );
+      loadedDatasetVersionRef.current = nextVer;
+      notify(`Dataset "${sourceName}" (${rows.length} baris) disinkronkan ke tim`, 'success');
+    } catch (err) {
+      const msg = formatCloudError(err);
+      setCloudError(msg);
+      notify(msg, 'error');
+    } finally {
+      setIsBusyCloud(false);
+    }
+  };
+
+  const handlePushLocalStateToCloud = async () => {
+    if (!cloudUser || !activeWorkspaceMeta) return;
+    setIsBusyCloud(true);
+    setCloudError(null);
+    try {
+      const touched = collectTouchedTickets(
+        activeWorkspaceMeta.id,
+        cloudUser,
+        rows,
+        statuses,
+        notes,
+        sent,
+        via,
+        phones,
+        names,
+        history
+      );
+      if (touched.length > 0) {
+        await syncTicketStatesBatch(activeWorkspaceMeta.id, cloudUser, touched);
+      }
+      await syncWorkspaceSettings(activeWorkspaceMeta.id, cloudUser, {
+        target,
+        fuDaysThreshold,
+        slaHoursThreshold,
+        template,
+        tplLow: tplR.low,
+        tplMid: tplR.mid,
+        tplFollowup,
+        tplEmailSubject: tplEmail.subject,
+        tplEmailBody: tplEmail.body,
+        respUrl,
+      });
+      notify(`${touched.length} tiket & pengaturan lokal digabungkan ke Cloud`, 'success');
+    } catch (err) {
+      const msg = formatCloudError(err);
+      setCloudError(msg);
+      notify(msg, 'error');
+    } finally {
+      setIsBusyCloud(false);
+    }
+  };
+
+  const handleUpdateCloudWorkspaceInfo = async (name: string, joinCode: string) => {
+    if (!cloudUser || !activeWorkspaceMeta) return;
+    setIsBusyCloud(true);
+    setCloudError(null);
+    try {
+      await syncWorkspaceSettings(activeWorkspaceMeta.id, cloudUser, { name, joinCode });
+      notify('Pengaturan ruang kerja disimpan', 'success');
+    } catch (err) {
+      const msg = formatCloudError(err);
+      setCloudError(msg);
+      notify(msg, 'error');
+    } finally {
+      setIsBusyCloud(false);
+    }
+  };
+
+  const handleChangeCloudMemberRole = async (memberUid: string, role: WorkspaceRole) => {
+    if (!activeWorkspaceMeta) return;
+    setIsBusyCloud(true);
+    try {
+      await updateMemberRole(activeWorkspaceMeta.id, memberUid, role);
+      notify(`Peran anggota diperbarui menjadi ${role === 'leader' ? 'Leader' : 'PIC'}`, 'success');
+    } catch (err) {
+      notify(formatCloudError(err), 'error');
+    } finally {
+      setIsBusyCloud(false);
+    }
+  };
+
+  const handleRemoveCloudMember = (member: WorkspaceMemberPresence) => {
+    if (!activeWorkspaceMeta) return;
+    setConfirmState({
+      title: 'Keluarkan Anggota Tim',
+      message: `Keluarkan ${member.displayName} dari ruang kerja "${activeWorkspaceMeta.name}"?`,
+      confirmLabel: 'Keluarkan',
+      destructive: true,
+      onConfirm: async () => {
+        setIsBusyCloud(true);
+        try {
+          await removeWorkspaceMember(activeWorkspaceMeta.id, member.uid);
+          notify(`${member.displayName} dikeluarkan dari ruang kerja`, 'info');
+        } catch (err) {
+          notify(formatCloudError(err), 'error');
+        } finally {
+          setIsBusyCloud(false);
+        }
+      },
+    });
+  };
 
   const refreshDriveFiles = useCallback(
     async (tokenOverride?: string): Promise<boolean> => {
@@ -1307,40 +1900,63 @@ export default function App() {
   };
 
   /* ===== Google Sheet & Form Responses Loader ===== */
-  const applyRespTable = useCallback((table: string[][], src: string) => {
-    if (!table.length) return;
-    const head = table[0].map((x) => String(x == null ? '' : x).trim());
-    const map = detectCols(head);
-    const order = detectDateOrder(table.slice(1).map((r) => r[map.ts]));
-    const parsed: FormResponse[] = table
-      .slice(1)
-      .filter((r) => r.some((c) => String(c == null ? '' : c).trim() !== ''))
-      .map((r, i) => {
-        const v = head.map((_, k) => String(r[k] == null ? '' : r[k]));
-        return {
-          v,
-          i,
-          d: parseRespDate(v[map.ts], order),
-        };
-      });
-
-    setRespCols(head);
-    setRespMap(map);
-    setResp(parsed);
-
-    let msg = `${parsed.length} respons dimuat dari ${src} (${new Date().toLocaleTimeString('id-ID')}).`;
-    if (map.kode < 0) {
-      msg += ' Kolom “Kode Distributor” tidak ditemukan, pencocokan ke tiket tidak aktif.';
+  const markAllCurrentRespSeen = useCallback(() => {
+    if (!resp.length) {
+      setRespNotifOpen(false);
+      return;
     }
-    setRespStatusMsg(msg);
-  }, []);
+    const fps = resp.map((item) => respFingerprint(item, respMap));
+    const merged = [...new Set([...seenRespKeysRef.current, ...fps])];
+    setSeenRespKeys(merged);
+    writeJSON(STORAGE_KEYS.SEEN_RESP, merged);
+    setRespNotifOpen(false);
+  }, [resp, respMap]);
+
+  const applyRespTable = useCallback(
+    (table: string[][], src: string, opts?: { showPopupIfAny?: boolean }) => {
+      if (!table.length) return;
+      const head = table[0].map((x) => String(x == null ? '' : x).trim());
+      const map = detectCols(head);
+      const order = detectDateOrder(table.slice(1).map((r) => r[map.ts]));
+      const parsed: FormResponse[] = table
+        .slice(1)
+        .filter((r) => r.some((c) => String(c == null ? '' : c).trim() !== ''))
+        .map((r, i) => {
+          const v = head.map((_, k) => String(r[k] == null ? '' : r[k]));
+          return {
+            v,
+            i,
+            d: parseRespDate(v[map.ts], order),
+          };
+        });
+
+      setRespCols(head);
+      setRespMap(map);
+      setResp(parsed);
+
+      let msg = `${parsed.length} respons dimuat dari ${src} (${new Date().toLocaleTimeString('id-ID')}).`;
+      if (map.kode < 0) {
+        msg += ' Kolom “Kode Distributor” tidak ditemukan, pencocokan ke tiket tidak aktif.';
+      }
+      setRespStatusMsg(msg);
+
+      if (parsed.length > 0) {
+        const seen = new Set(seenRespKeysRef.current);
+        const hasUnseen = parsed.some((item) => !seen.has(respFingerprint(item, map)));
+        if (hasUnseen || opts?.showPopupIfAny) {
+          setRespNotifOpen(true);
+        }
+      }
+    },
+    []
+  );
 
   const loadFromSheet = useCallback(
-    async (overrideUrl?: string) => {
+    async (overrideUrl?: string, opts?: { silent?: boolean; manual?: boolean }) => {
       const url = (overrideUrl ?? respUrl).trim();
       const ref = sheetRef(url);
       if (!ref) {
-        setRespStatusMsg('Link Google Sheet tidak valid.');
+        if (!opts?.silent) setRespStatusMsg('Link Google Sheet tidak valid.');
         return;
       }
       try {
@@ -1348,8 +1964,10 @@ export default function App() {
       } catch {
         // ignore
       }
-      setIsLoadingSheet(true);
-      setRespStatusMsg('Memuat respons dari Google Sheet…');
+      if (!opts?.silent) {
+        setIsLoadingSheet(true);
+        setRespStatusMsg('Memuat respons dari Google Sheet…');
+      }
 
       let table: string[][] | null = null;
       let err = '';
@@ -1373,23 +1991,29 @@ export default function App() {
         }
       }
 
-      setIsLoadingSheet(false);
+      if (!opts?.silent) setIsLoadingSheet(false);
       if (!table || !table.length) {
-        setRespStatusMsg(
-          `Gagal memuat dari Google Sheet (${err}). Pastikan sheet dibagikan “Siapa saja yang memiliki link” (Viewer) dan perangkat terhubung internet, atau gunakan tombol Upload.`
-        );
+        if (!opts?.silent) {
+          setRespStatusMsg(
+            `Gagal memuat dari Google Sheet (${err}). Pastikan sheet dibagikan “Siapa saja yang memiliki link” (Viewer) dan perangkat terhubung internet, atau gunakan tombol Upload.`
+          );
+        }
         return;
       }
-      applyRespTable(table, 'Google Sheet');
+      applyRespTable(table, 'Google Sheet', { showPopupIfAny: Boolean(opts?.manual) });
     },
     [respUrl, applyRespTable]
   );
 
   useEffect(() => {
     loadFromSheet(respUrl);
-    // Run once on initial mount
+    const intervalId = window.setInterval(() => {
+      loadFromSheet(respUrl, { silent: true });
+    }, 180000);
+    return () => window.clearInterval(intervalId);
+    // Run on initial mount and whenever respUrl changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [respUrl]);
 
   /* ===== Ticket Mutators & Activity History ===== */
   const formatActivityTime = () => {
@@ -1398,26 +2022,55 @@ export default function App() {
     return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
   };
 
+  const buildActivityEntry = useCallback(
+    (
+      type: TicketActivityType,
+      detail: string,
+      idx = 0,
+      at = formatActivityTime()
+    ): TicketActivityEntry => ({
+      id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      at,
+      type,
+      detail,
+      ...(cloudUser ? { actorName: sanitizeDisplayName(cloudUser) } : {}),
+    }),
+    [cloudUser]
+  );
+
+  const buildTicketSyncPayload = useCallback(
+    (
+      ticketNo: string,
+      overrides?: Partial<TicketSyncInput>
+    ): TicketSyncInput => ({
+      ticketNo,
+      status: overrides?.status ?? (statuses[ticketNo] || (sent[ticketNo] ? 'Dikirim' : 'Belum')),
+      note: overrides?.note ?? (notes[ticketNo] || ''),
+      sentAt: overrides?.sentAt ?? (sent[ticketNo] || ''),
+      via: overrides?.via ?? (via[ticketNo] === 'email' ? 'email' : ''),
+      phoneOverride: overrides?.phoneOverride ?? (phones[ticketNo] || ''),
+      nameOverride: overrides?.nameOverride ?? (names[ticketNo] || ''),
+      history: overrides?.history ?? (history[ticketNo] || []),
+    }),
+    [statuses, notes, sent, via, phones, names, history]
+  );
+
   const appendHistoryBatch = useCallback(
-    (items: Array<{ ticketNo: string; type: TicketActivityType; detail: string }>) => {
+    (items: Array<{ ticketNo: string; type: TicketActivityType; detail: string; entry?: TicketActivityEntry }>) => {
       if (!items.length) return;
       const at = formatActivityTime();
       setHistory((prev) => {
         const next = { ...prev };
         items.forEach((item, idx) => {
-          const entry: TicketActivityEntry = {
-            id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-            at,
-            type: item.type,
-            detail: item.detail,
-          };
+          const entry: TicketActivityEntry =
+            item.entry || buildActivityEntry(item.type, item.detail, idx, at);
           next[item.ticketNo] = [entry, ...(next[item.ticketNo] || [])].slice(0, 50);
         });
         writeJSON(STORAGE_KEYS.HISTORY, next);
         return next;
       });
     },
-    []
+    [buildActivityEntry]
   );
 
   const handleStatusChange = (row: TicketRow, newStatus: TicketStatus) => {
@@ -1425,30 +2078,49 @@ export default function App() {
     const prevStatus = statusOf(row, statuses, sent);
     const nextStatuses = { ...statuses, [k]: newStatus };
     setStatuses(nextStatuses);
+    let nextSentVal = sent[k] || '';
+    let nextViaVal: '' | 'email' = via[k] === 'email' ? 'email' : '';
     if (newStatus === 'Belum') {
       const nextSent = { ...sent };
       delete nextSent[k];
       setSent(nextSent);
       writeJSON(STORAGE_KEYS.SENT, nextSent);
+      nextSentVal = '';
       if (via[k]) {
         const nextVia = { ...via };
         delete nextVia[k];
         setVia(nextVia);
         writeJSON(STORAGE_KEYS.VIA, nextVia);
       }
+      nextViaVal = '';
     }
     if (!writeJSON(STORAGE_KEYS.STATUS, nextStatuses)) {
       notify('Browser tidak bisa menyimpan status', 'error');
     }
+    let nextHist = history[k] || [];
     if (prevStatus !== newStatus) {
+      const entry = buildActivityEntry(
+        'status_changed',
+        `Status diubah dari "${prevStatus}" menjadi "${newStatus}"`
+      );
+      nextHist = [entry, ...nextHist].slice(0, 50);
       appendHistoryBatch([
         {
           ticketNo: k,
           type: 'status_changed',
-          detail: `Status diubah dari "${prevStatus}" menjadi "${newStatus}"`,
+          detail: entry.detail,
+          entry,
         },
       ]);
     }
+    pushTicketsToCloud([
+      buildTicketSyncPayload(k, {
+        status: newStatus,
+        sentAt: nextSentVal,
+        via: nextViaVal,
+        history: nextHist,
+      }),
+    ]);
   };
 
   const handleNoteChange = (row: TicketRow, val: string) => {
@@ -1460,19 +2132,44 @@ export default function App() {
     if (!writeJSON(STORAGE_KEYS.NOTE, nextNotes)) {
       notify('Browser tidak bisa menyimpan catatan', 'error');
     }
+    if (cloudUser && activeWorkspaceId) {
+      if (noteSyncTimersRef.current[k]) {
+        window.clearTimeout(noteSyncTimersRef.current[k]);
+      }
+      noteSyncTimersRef.current[k] = window.setTimeout(() => {
+        pushTicketsToCloud([buildTicketSyncPayload(k, { note: val })]);
+        delete noteSyncTimersRef.current[k];
+      }, 900);
+    }
   };
 
   const handleCommitNoteHistory = (row: TicketRow, prevNote: string, nextNote: string) => {
     const k = row['Ticket No'];
     const cleanNext = nextNote.trim();
     const cleanPrev = prevNote.trim();
+    if (noteSyncTimersRef.current[k]) {
+      window.clearTimeout(noteSyncTimersRef.current[k]);
+      delete noteSyncTimersRef.current[k];
+    }
     if (cleanNext === cleanPrev) return;
+    const entry = buildActivityEntry(
+      'note_updated',
+      cleanNext ? `Catatan disimpan: "${cleanNext}"` : 'Catatan dihapus'
+    );
+    const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
     appendHistoryBatch([
       {
         ticketNo: k,
         type: 'note_updated',
-        detail: cleanNext ? `Catatan disimpan: "${cleanNext}"` : 'Catatan dihapus',
+        detail: entry.detail,
+        entry,
       },
+    ]);
+    pushTicketsToCloud([
+      buildTicketSyncPayload(k, {
+        note: nextNote,
+        history: nextHist,
+      }),
     ]);
   };
 
@@ -1481,9 +2178,16 @@ export default function App() {
     const nextStatuses = { ...statuses };
     const nextSent = { ...sent };
     const nextVia = { ...via };
-    const logs: Array<{ ticketNo: string; type: TicketActivityType; detail: string }> = [];
+    const logs: Array<{
+      ticketNo: string;
+      type: TicketActivityType;
+      detail: string;
+      entry: TicketActivityEntry;
+    }> = [];
+    const syncItems: TicketSyncInput[] = [];
+    const at = formatActivityTime();
 
-    rowsToUpdate.forEach((row) => {
+    rowsToUpdate.forEach((row, idx) => {
       const k = row['Ticket No'];
       const prevSt = statusOf(row, statuses, sent);
       nextStatuses[k] = newStatus;
@@ -1491,11 +2195,26 @@ export default function App() {
         delete nextSent[k];
         delete nextVia[k];
       }
+      const entry = buildActivityEntry(
+        'bulk_status',
+        `Ubah status massal: "${prevSt}" → "${newStatus}"`,
+        idx,
+        at
+      );
       logs.push({
         ticketNo: k,
         type: 'bulk_status',
-        detail: `Ubah status massal: "${prevSt}" → "${newStatus}"`,
+        detail: entry.detail,
+        entry,
       });
+      syncItems.push(
+        buildTicketSyncPayload(k, {
+          status: newStatus,
+          sentAt: newStatus === 'Belum' ? '' : nextSent[k] || '',
+          via: newStatus === 'Belum' ? '' : nextVia[k] === 'email' ? 'email' : '',
+          history: [entry, ...(history[k] || [])].slice(0, 50),
+        })
+      );
     });
 
     setStatuses(nextStatuses);
@@ -1507,6 +2226,7 @@ export default function App() {
       writeJSON(STORAGE_KEYS.VIA, nextVia);
     }
     appendHistoryBatch(logs);
+    pushTicketsToCloud(syncItems);
     notify(`${rowsToUpdate.length} tiket diubah ke status "${newStatus}"`, 'success');
   };
 
@@ -1518,21 +2238,40 @@ export default function App() {
     const clean = noteText.trim();
     if (!rowsToUpdate.length || !clean) return;
     const nextNotes = { ...notes };
-    const logs: Array<{ ticketNo: string; type: TicketActivityType; detail: string }> = [];
+    const logs: Array<{
+      ticketNo: string;
+      type: TicketActivityType;
+      detail: string;
+      entry: TicketActivityEntry;
+    }> = [];
+    const syncItems: TicketSyncInput[] = [];
+    const at = formatActivityTime();
 
-    rowsToUpdate.forEach((row) => {
+    rowsToUpdate.forEach((row, idx) => {
       const k = row['Ticket No'];
       const existing = (nextNotes[k] || '').trim();
       const updated = mode === 'append' && existing ? `${existing}\n${clean}` : clean;
       nextNotes[k] = updated;
+      const entry = buildActivityEntry(
+        'bulk_note',
+        mode === 'append' && existing
+          ? `Catatan massal ditambahkan: "${clean}"`
+          : `Catatan massal disimpan: "${clean}"`,
+        idx,
+        at
+      );
       logs.push({
         ticketNo: k,
         type: 'bulk_note',
-        detail:
-          mode === 'append' && existing
-            ? `Catatan massal ditambahkan: "${clean}"`
-            : `Catatan massal disimpan: "${clean}"`,
+        detail: entry.detail,
+        entry,
       });
+      syncItems.push(
+        buildTicketSyncPayload(k, {
+          note: updated,
+          history: [entry, ...(history[k] || [])].slice(0, 50),
+        })
+      );
     });
 
     setNotes(nextNotes);
@@ -1542,9 +2281,10 @@ export default function App() {
       notify(`Catatan diterapkan ke ${rowsToUpdate.length} tiket`, 'success');
     }
     appendHistoryBatch(logs);
+    pushTicketsToCloud(syncItems);
   };
 
-  const handleSetPhone = (row: TicketRow, raw: string): boolean => {
+  const handleSetPhone = (row: TicketRow, raw: string, pushToCloud = true): boolean => {
     const d = normPhone(raw);
     const key = row['Ticket No'];
     if (String(raw).trim() && !validPhone(d)) {
@@ -1552,32 +2292,48 @@ export default function App() {
       return false;
     }
     const nextPhones = { ...phones };
+    let finalOverride = '';
     if (!d || d === normPhone(row['Client Employee Phone Number'])) {
       delete nextPhones[key];
     } else {
       nextPhones[key] = d;
+      finalOverride = d;
     }
     setPhones(nextPhones);
     if (!writeJSON(STORAGE_KEYS.PHONE, nextPhones)) {
       notify('Browser tidak bisa menyimpan; berlaku sampai halaman ditutup', 'warning');
     }
+    if (pushToCloud) {
+      pushTicketsToCloud([buildTicketSyncPayload(key, { phoneOverride: finalOverride })]);
+    }
     return true;
   };
 
   const handleSavePhoneAndName = (row: TicketRow, rawName: string, rawPhone: string): boolean => {
-    if (!handleSetPhone(row, rawPhone)) return false;
+    if (!handleSetPhone(row, rawPhone, false)) return false;
     const key = row['Ticket No'];
+    const d = normPhone(rawPhone);
+    const phoneOverride =
+      !d || d === normPhone(row['Client Employee Phone Number']) ? '' : d;
     const clean = String(rawName).replace(/\s+/g, ' ').trim();
     const nextNames = { ...names };
+    let nameOverride = '';
     if (!clean || clean === niceName(row['Request For Name'])) {
       delete nextNames[key];
     } else {
       nextNames[key] = clean;
+      nameOverride = clean;
     }
     setNames(nextNames);
     if (!writeJSON(STORAGE_KEYS.NAME, nextNames)) {
       notify('Browser tidak bisa menyimpan; berlaku sampai halaman ditutup', 'warning');
     }
+    pushTicketsToCloud([
+      buildTicketSyncPayload(key, {
+        phoneOverride,
+        nameOverride,
+      }),
+    ]);
     notify('Perubahan disimpan', 'success');
     return true;
   };
@@ -1592,6 +2348,12 @@ export default function App() {
     setNames(nextNames);
     writeJSON(STORAGE_KEYS.PHONE, nextPhones);
     writeJSON(STORAGE_KEYS.NAME, nextNames);
+    pushTicketsToCloud([
+      buildTicketSyncPayload(key, {
+        phoneOverride: '',
+        nameOverride: '',
+      }),
+    ]);
     notify('Data asli dikembalikan', 'success');
   };
 
@@ -1626,21 +2388,44 @@ export default function App() {
       writeJSON(STORAGE_KEYS.VIA, nextVia);
     }
 
-    if (statusOf(r, statuses, sent) === 'Belum' || !statuses[k]) {
+    let nextStatus = statusOf(r, statuses, sent);
+    if (nextStatus === 'Belum' || !statuses[k]) {
+      nextStatus = 'Dikirim';
       const nextStatuses = { ...statuses, [k]: 'Dikirim' as TicketStatus };
       setStatuses(nextStatuses);
       writeJSON(STORAGE_KEYS.STATUS, nextStatuses);
     }
 
+    const entry = buildActivityEntry(
+      mode === 'followup' ? 'wa_followup' : 'wa_sent',
+      mode === 'followup'
+        ? `Pesan follow-up WhatsApp dikirim ke +${ph}`
+        : `Pesan evaluasi WhatsApp dikirim ke +${ph}`
+    );
+    const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
     appendHistoryBatch([
       {
         ticketNo: k,
-        type: mode === 'followup' ? 'wa_followup' : 'wa_sent',
-        detail:
-          mode === 'followup'
-            ? `Pesan follow-up WhatsApp dikirim ke +${ph}`
-            : `Pesan evaluasi WhatsApp dikirim ke +${ph}`,
+        type: entry.type,
+        detail: entry.detail,
+        entry,
       },
+    ]);
+    pushTicketsToCloud([
+      buildTicketSyncPayload(k, {
+        status: nextStatus,
+        sentAt: stamp,
+        via: '',
+        ...(phoneOverride
+          ? {
+              phoneOverride:
+                normPhone(phoneOverride) === normPhone(r['Client Employee Phone Number'])
+                  ? ''
+                  : normPhone(phoneOverride),
+            }
+          : {}),
+        history: nextHist,
+      }),
     ]);
   };
 
@@ -1683,19 +2468,35 @@ export default function App() {
     writeJSON(STORAGE_KEYS.SENT, nextSent);
     writeJSON(STORAGE_KEYS.VIA, nextVia);
 
-    if (statusOf(r, statuses, sent) === 'Belum' || !statuses[k]) {
+    let nextStatus = statusOf(r, statuses, sent);
+    if (nextStatus === 'Belum' || !statuses[k]) {
+      nextStatus = 'Dikirim';
       const nextStatuses = { ...statuses, [k]: 'Dikirim' as TicketStatus };
       setStatuses(nextStatuses);
       writeJSON(STORAGE_KEYS.STATUS, nextStatuses);
     }
 
     const recipients = emailsOf(r).join(',');
+    const entry = buildActivityEntry(
+      'email_sent',
+      `Follow-up email dibuka untuk ${recipients} (Subjek: ${subject})`
+    );
+    const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
     appendHistoryBatch([
       {
         ticketNo: k,
         type: 'email_sent',
-        detail: `Follow-up email dibuka untuk ${recipients} (Subjek: ${subject})`,
+        detail: entry.detail,
+        entry,
       },
+    ]);
+    pushTicketsToCloud([
+      buildTicketSyncPayload(k, {
+        status: nextStatus,
+        sentAt: stamp,
+        via: 'email',
+        history: nextHist,
+      }),
     ]);
 
     window.location.href = `mailto:${recipients}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
@@ -1757,8 +2558,25 @@ export default function App() {
       setActiveDriveFileId(null);
 
       const saved = writeJSON(STORAGE_KEYS.DATA, { name: file.name, rows: data });
+      if (cloudUser && activeWorkspaceMeta) {
+        syncWorkspaceDataset(
+          activeWorkspaceMeta.id,
+          cloudUser,
+          file.name,
+          data,
+          activeWorkspaceMeta.chunkCount,
+          activeWorkspaceMeta.datasetVersion
+        )
+          .then((nextVer) => {
+            loadedDatasetVersionRef.current = nextVer;
+            notify(`${data.length} baris dimuat & disinkronkan ke tim Cloud`, 'success');
+          })
+          .catch((err) => {
+            notify(`Dimuat lokal, gagal sinkron ke Cloud: ${formatCloudError(err)}`, 'warning');
+          });
+      }
       const activeToken = getAccessToken();
-      if (activeToken) {
+      if (activeToken && !activeWorkspaceMeta) {
         notify(`${data.length} baris dimuat`, 'success');
         setConfirmState({
           title: 'Simpan ke Google Drive?',
@@ -1794,8 +2612,10 @@ export default function App() {
         } catch {
           // ignore
         }
-        notify('Penyimpanan browser penuh — gunakan Google Drive di sidebar untuk menyimpan data', 'warning');
-      } else {
+        if (!activeWorkspaceMeta) {
+          notify('Penyimpanan browser penuh — gunakan Google Drive atau Tim Cloud untuk menyimpan data', 'warning');
+        }
+      } else if (!(cloudUser && activeWorkspaceMeta)) {
         notify(`${data.length} baris berhasil dimuat`, 'success');
       }
     } catch (err) {
@@ -1830,7 +2650,7 @@ export default function App() {
     const table = [head].concat(
       rows.map((r) => {
         const k = r['Ticket No'];
-        const m = findMatches(r, resp, respMap);
+        const m = findMatches(r, resp, respMap, rows);
         const x = m[0];
         return baseCols
           .map((c) => (r[c] == null ? '' : String(r[c])))
@@ -1880,7 +2700,9 @@ export default function App() {
   const handleUploadRespFile = async (file: File) => {
     try {
       if (/\.csv$/i.test(file.name)) {
-        applyRespTable(parseCSV((await file.text()).replace(/^\uFEFF/, '')), file.name);
+        applyRespTable(parseCSV((await file.text()).replace(/^\uFEFF/, '')), file.name, {
+          showPopupIfAny: true,
+        });
       } else {
         const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
         const aoa = XLSX.utils.sheet_to_json<string[]>(wb.Sheets[wb.SheetNames[0]], {
@@ -1888,7 +2710,7 @@ export default function App() {
           defval: '',
           raw: false,
         });
-        applyRespTable(aoa, file.name);
+        applyRespTable(aoa, file.name, { showPopupIfAny: true });
       }
       notify('File respons form berhasil dimuat', 'success');
     } catch (err) {
@@ -1913,8 +2735,7 @@ export default function App() {
         respCols
           .map((_, i) => (x.v[i] == null ? '' : String(x.v[i])))
           .concat([
-            rows
-              .filter((r) => findMatches(r, resp, respMap)[0] === x)
+            findMatchedTicketsForResp(x, rows, respMap)
               .map((r) => r['Ticket No'])
               .join(', '),
           ])
@@ -1977,12 +2798,20 @@ export default function App() {
       confirmLabel: 'Reset Status',
       destructive: true,
       onConfirm: () => {
+        const affectedKeys = [...new Set([...Object.keys(statuses), ...Object.keys(sent)])];
         setSent({});
         setStatuses({});
         setVia({});
         writeJSON(STORAGE_KEYS.SENT, {});
         writeJSON(STORAGE_KEYS.STATUS, {});
         writeJSON(STORAGE_KEYS.VIA, {});
+        if (affectedKeys.length > 0) {
+          pushTicketsToCloud(
+            affectedKeys.map((k) =>
+              buildTicketSyncPayload(k, { status: 'Belum', sentAt: '', via: '' })
+            )
+          );
+        }
         notify('Semua status dikembalikan ke Belum', 'success');
       },
     });
@@ -2210,6 +3039,14 @@ export default function App() {
   };
 
   const handleSaveTemplate = (group: TemplateGroup, text: string, emailSubject?: string) => {
+    const syncTpl = (patch: Parameters<typeof syncWorkspaceSettings>[2]) => {
+      if (cloudUser && activeWorkspaceId) {
+        syncWorkspaceSettings(activeWorkspaceId, cloudUser, patch).catch((err) => {
+          notify(`Gagal sinkron template ke Cloud: ${formatCloudError(err)}`, 'warning');
+        });
+      }
+    };
+
     if (group === 'all') {
       setTemplate(text);
       try {
@@ -2219,6 +3056,7 @@ export default function App() {
       } catch {
         notify('Browser tidak bisa menyimpan; berlaku sampai halaman ditutup', 'warning');
       }
+      syncTpl({ template: text });
     } else if (group === 'followup') {
       setTplFollowup(text);
       try {
@@ -2228,6 +3066,7 @@ export default function App() {
       } catch {
         notify('Browser tidak bisa menyimpan; berlaku sampai halaman ditutup', 'warning');
       }
+      syncTpl({ tplFollowup: text });
     } else if (group === 'email') {
       const nextEmail: EmailTemplateSettings = {
         subject: emailSubject ?? tplEmail.subject,
@@ -2249,6 +3088,7 @@ export default function App() {
       } catch {
         notify('Browser tidak bisa menyimpan; berlaku sampai halaman ditutup', 'warning');
       }
+      syncTpl({ tplEmailSubject: nextEmail.subject, tplEmailBody: nextEmail.body });
     } else {
       const next: TemplateRatings = {
         ...tplR,
@@ -2267,6 +3107,7 @@ export default function App() {
       } catch {
         notify('Browser tidak bisa menyimpan; berlaku sampai halaman ditutup', 'warning');
       }
+      syncTpl({ tplLow: next.low, tplMid: next.mid });
     }
   };
 
@@ -2285,6 +3126,30 @@ export default function App() {
       >
         <Upload className="h-3.5 w-3.5 text-[var(--accent)]" />
         <span>Upload Excel / CSV</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          closeAfter?.();
+          setCloudCollabOpen(true);
+          setMobileMenuOpen(false);
+        }}
+        className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-subtle)]"
+      >
+        <span className="flex items-center gap-2.5 truncate">
+          <Users className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          <span className="truncate">Kolaborasi Tim Cloud</span>
+        </span>
+        {activeWorkspaceMeta ? (
+          <span className="inline-flex items-center gap-1 rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--success)]">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--success)]" />
+            Live
+          </span>
+        ) : (
+          <span className="text-[10px] font-semibold text-[var(--muted)]">
+            {cloudUser ? 'Gabung' : 'Masuk'}
+          </span>
+        )}
       </button>
       <button
         type="button"
@@ -2533,6 +3398,78 @@ export default function App() {
           aria-label="Ada perubahan belum tersimpan ke Drive"
           className="h-2 w-2 rounded-full bg-[var(--warning)]"
         />
+      )}
+    </button>
+  );
+
+  const renderRespNotifButton = () => (
+    <button
+      type="button"
+      onClick={() => {
+        if (resp.length > 0) setRespNotifOpen(true);
+        else loadFromSheet(respUrl, { manual: true });
+      }}
+      title={
+        unseenRespSet.size > 0
+          ? `${unseenRespSet.size} respons form baru belum dibaca`
+          : resp.length > 0
+            ? `Lihat ${resp.length} respons form yang sudah isi`
+            : 'Muat & cek respons form'
+      }
+      aria-label="Notifikasi Respons Form"
+      className={`relative inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+        unseenRespSet.size > 0
+          ? 'border-[var(--warning)]/70 bg-[var(--warning-soft)] text-[var(--warning)] hover:border-[var(--warning)]'
+          : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+      }`}
+    >
+      <BellRing className={`h-3.5 w-3.5 ${unseenRespSet.size > 0 ? 'animate-pulse' : ''}`} />
+      <span className="hidden sm:inline">Respons</span>
+      {resp.length > 0 && (
+        <span
+          className={`rounded px-1.5 py-0.5 font-mono-num text-[10px] font-bold leading-none ${
+            unseenRespSet.size > 0
+              ? 'bg-[var(--warning)] text-white'
+              : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+          }`}
+        >
+          {unseenRespSet.size > 0 ? `${unseenRespSet.size} baru` : resp.length}
+        </span>
+      )}
+    </button>
+  );
+
+  const onlineTeammateCount = workspaceMembers.filter(
+    (m) => m.lastSeenAt && Date.now() - m.lastSeenAt.getTime() < 2 * 60 * 1000
+  ).length;
+
+  const renderCloudCollabButton = () => (
+    <button
+      type="button"
+      onClick={() => setCloudCollabOpen(true)}
+      title={
+        activeWorkspaceMeta
+          ? `Terhubung ke "${activeWorkspaceMeta.name}" (${onlineTeammateCount} tim online)`
+          : 'Kolaborasi tim multi-user real-time (Database Cloud)'
+      }
+      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+        activeWorkspaceMeta
+          ? 'border-[var(--success)]/45 bg-[var(--success-soft)] text-[var(--success)] hover:border-[var(--success)]'
+          : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+      }`}
+    >
+      {activeWorkspaceMeta ? (
+        <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--success)]" />
+      ) : (
+        <Users className="h-3.5 w-3.5" />
+      )}
+      <span className="hidden sm:inline max-w-[130px] truncate">
+        {activeWorkspaceMeta ? activeWorkspaceMeta.name : 'Tim Cloud'}
+      </span>
+      {activeWorkspaceMeta && (
+        <span className="rounded bg-[var(--success)] px-1.5 py-0.5 font-mono-num text-[10px] font-bold leading-none text-white">
+          {Math.max(1, onlineTeammateCount)}
+        </span>
       )}
     </button>
   );
@@ -2954,6 +3891,8 @@ export default function App() {
                   )}
                 </div>
 
+                {renderRespNotifButton()}
+                {renderCloudCollabButton()}
                 {renderQuickSyncButton()}
 
                 <button
@@ -3051,6 +3990,8 @@ export default function App() {
                   <span>{clockText}</span>
                 </div>
 
+                {renderRespNotifButton()}
+                {renderCloudCollabButton()}
                 {renderQuickSyncButton()}
 
                 <button
@@ -3151,6 +4092,11 @@ export default function App() {
                   } catch {
                     // ignore
                   }
+                  if (cloudUser && activeWorkspaceId) {
+                    syncWorkspaceSettings(activeWorkspaceId, cloudUser, { fuDaysThreshold: v }).catch(
+                      () => {}
+                    );
+                  }
                 }}
                 onChangeSlaHours={(v) => {
                   setSlaHoursThreshold(v);
@@ -3158,6 +4104,11 @@ export default function App() {
                     localStorage.setItem(STORAGE_KEYS.SLA_HOURS, String(v));
                   } catch {
                     // ignore
+                  }
+                  if (cloudUser && activeWorkspaceId) {
+                    syncWorkspaceSettings(activeWorkspaceId, cloudUser, {
+                      slaHoursThreshold: v,
+                    }).catch(() => {});
                   }
                 }}
                 onChangePageSize={(v) => {
@@ -3231,6 +4182,11 @@ export default function App() {
                   } catch {
                     // ignore
                   }
+                  if (cloudUser && activeWorkspaceId) {
+                    syncWorkspaceSettings(activeWorkspaceId, cloudUser, { target: t }).catch(
+                      () => {}
+                    );
+                  }
                 }}
                 preset={chartPreset}
                 fromStr={chartFrom}
@@ -3252,8 +4208,15 @@ export default function App() {
                 respUrl={respUrl}
                 respStatusMsg={respStatusMsg}
                 isLoadingSheet={isLoadingSheet}
-                onChangeRespUrl={setRespUrl}
-                onLoadSheet={loadFromSheet}
+                onChangeRespUrl={(u) => {
+                  setRespUrl(u);
+                  if (cloudUser && activeWorkspaceId) {
+                    syncWorkspaceSettings(activeWorkspaceId, cloudUser, { respUrl: u }).catch(
+                      () => {}
+                    );
+                  }
+                }}
+                onLoadSheet={(u) => loadFromSheet(u, { manual: true })}
                 onUploadRespFile={handleUploadRespFile}
                 onExportResp={handleExportResp}
                 onOpenDetail={setDetailResp}
@@ -3295,6 +4258,7 @@ export default function App() {
                     confirmLabel: 'Kembalikan Semua',
                     destructive: true,
                     onConfirm: () => {
+                      const affected = [...new Set([...Object.keys(phones), ...Object.keys(names)])];
                       setPhones({});
                       setNames({});
                       try {
@@ -3302,6 +4266,13 @@ export default function App() {
                         localStorage.removeItem(STORAGE_KEYS.NAME);
                       } catch {
                         // ignore
+                      }
+                      if (affected.length > 0) {
+                        pushTicketsToCloud(
+                          affected.map((k) =>
+                            buildTicketSyncPayload(k, { phoneOverride: '', nameOverride: '' })
+                          )
+                        );
                       }
                       notify('Semua nama dan nomor dikembalikan ke data asli', 'success');
                     },
@@ -3377,6 +4348,26 @@ export default function App() {
         onClose={() => setHistoryRow(null)}
       />
 
+      <FormResponseNotificationModal
+        open={respNotifOpen}
+        items={resp}
+        unseenKeys={unseenRespSet}
+        rows={rows}
+        respMap={respMap}
+        statuses={statuses}
+        sent={sent}
+        onMarkSeenAndClose={markAllCurrentRespSeen}
+        onRemindLater={() => setRespNotifOpen(false)}
+        onGoToRespTab={() => {
+          markAllCurrentRespSeen();
+          setActiveTab('resp');
+        }}
+        onOpenDetail={setDetailResp}
+        onMarkTicketsStatus={(tickets, newStatus) => {
+          handleBulkStatusChange(tickets, newStatus);
+        }}
+      />
+
       <ResponseDetailModal
         item={detailResp}
         respCols={respCols}
@@ -3449,6 +4440,33 @@ export default function App() {
         onToggleIncludeDefault={handleToggleGitHubIncludeDefault}
         onRemoveUrl={(idx) => handleDeleteGitHubBanner(idx, false)}
         onClearGitHub={handleClearGitHubBanners}
+      />
+
+      <TeamCollabModal
+        open={cloudCollabOpen}
+        user={cloudUser}
+        isSigningIn={isSigningInCloud}
+        isBusy={isBusyCloud}
+        cloudError={cloudError}
+        activeWorkspace={activeWorkspaceMeta}
+        members={workspaceMembers}
+        bookmarks={workspaceBookmarks}
+        localSourceName={sourceName}
+        localRowCount={rows.length}
+        onClose={() => setCloudCollabOpen(false)}
+        onSignIn={handleCloudSignIn}
+        onSignOut={handleCloudSignOut}
+        onCreateWorkspace={handleCreateCloudWorkspace}
+        onJoinWorkspace={handleJoinCloudWorkspace}
+        onSelectWorkspace={handleSelectCloudWorkspace}
+        onDisconnectWorkspace={handleDisconnectCloudWorkspace}
+        onLeaveWorkspace={handleLeaveCloudWorkspace}
+        onPushLocalDataset={handlePushLocalDatasetToCloud}
+        onPushLocalWorkspaceState={handlePushLocalStateToCloud}
+        onUpdateWorkspaceInfo={handleUpdateCloudWorkspaceInfo}
+        onChangeMemberRole={handleChangeCloudMemberRole}
+        onRemoveMember={handleRemoveCloudMember}
+        onNotify={notify}
       />
 
       <ConfirmDialog state={confirmState} onCancel={() => setConfirmState(null)} />

@@ -39,6 +39,7 @@ import {
   emailsOf,
   findMatches,
   getTicketSlaInfo,
+  gVal,
   nameOf,
   needFu,
   phoneOf,
@@ -1203,7 +1204,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                 const ph = phoneOf(r, phones);
                 const phoneValid = validPhone(ph);
                 const dupCount = ph ? phoneCounts.get(ph) || 0 : 0;
-                const matches = findMatches(r, resp, respMap);
+                const matches = findMatches(r, resp, respMap, rows);
                 const isNeedFu = needFu(r, statuses, sent, fuDaysThreshold);
                 const age = ageDays(r, statuses, sent);
                 const emailReady = canEmail(r, phones);
@@ -1313,7 +1314,12 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenRespDetail(matches[0])}
-                          title="Lihat jawaban form"
+                          title={
+                            gVal(matches[0], respMap, 'kode') &&
+                            gVal(matches[0], respMap, 'kode') !== String(r['Client Code'] || '').trim()
+                              ? `Lihat jawaban form (cocok via email requestor & DT ${gVal(matches[0], respMap, 'kode')})`
+                              : 'Lihat jawaban form'
+                          }
                           className="inline-flex flex-col items-start rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-left transition-colors hover:border-[var(--accent)]"
                         >
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--success)]">
