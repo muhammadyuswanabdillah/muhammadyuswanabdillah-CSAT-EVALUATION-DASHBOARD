@@ -3383,7 +3383,7 @@ export default function App() {
         <Cloud className="h-3.5 w-3.5" />
       )}
       {!compactLabel && (
-        <span>
+        <span className="hidden sm:inline">
           {isSavingDrive
             ? 'Menyinkronkan…'
             : hasUnsyncedDriveChanges
@@ -3783,9 +3783,10 @@ export default function App() {
         {layoutMode === 'topnav' ? (
           /* ===== Top Nav Layout Header ===== */
           <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-sm">
-            <div className="mx-auto flex max-w-[1540px] items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
+            {/* Row 1: Brand & Global Actions */}
+            <div className="mx-auto flex max-w-[1540px] items-center justify-between gap-3 px-4 py-2 sm:px-6">
               {/* Brand */}
-              <div className="flex items-center gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(true)}
@@ -3803,42 +3804,16 @@ export default function App() {
                       className="h-full w-full scale-[1.03] object-cover"
                     />
                   </div>
-                  <span className="text-sm font-extrabold tracking-tight text-[var(--text)] whitespace-nowrap">
-                    CSAT L1 DMS
-                  </span>
+                  <div className="leading-tight">
+                    <div className="text-sm font-extrabold tracking-tight text-[var(--text)] whitespace-nowrap">
+                      CSAT L1 DMS
+                    </div>
+                    <div className="hidden text-[10px] font-medium text-[var(--muted)] sm:block">
+                      Evaluasi &amp; Tindak Lanjut
+                    </div>
+                  </div>
                 </div>
               </div>
-
-              {/* Horizontal Workspace Tabs */}
-              <nav
-                aria-label="Menu utama"
-                className="hidden lg:flex items-center gap-1 overflow-x-auto"
-              >
-                {TAB_META.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = activeTab === item.key;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => setActiveTab(item.key)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                        isActive
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]'
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5 shrink-0" />
-                      <span>{item.label}</span>
-                      {item.key === 'resp' && (
-                        <span className="font-mono-num text-[11px] font-bold text-[var(--accent)]">
-                          {resp.length}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </nav>
 
               {/* Right Actions & Popovers */}
               <div className="flex items-center gap-2 shrink-0">
@@ -3891,6 +3866,11 @@ export default function App() {
                   )}
                 </div>
 
+                <span
+                  aria-hidden="true"
+                  className="hidden h-5 w-px bg-[var(--border)] lg:inline-block"
+                />
+
                 {renderRespNotifButton()}
                 {renderCloudCollabButton()}
                 {renderQuickSyncButton()}
@@ -3902,7 +3882,8 @@ export default function App() {
                     setQueue(null);
                     setPresentOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] whitespace-nowrap shrink-0"
+                  title="Mode Presentasi"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] whitespace-nowrap shrink-0"
                 >
                   <Presentation className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Mode Presentasi</span>
@@ -3910,27 +3891,79 @@ export default function App() {
               </div>
             </div>
 
-            {/* Slim Contextual Info Strip */}
-            <div className="border-t border-[var(--border)] bg-[var(--surface-subtle)]/80 px-4 py-1.5 sm:px-6">
-              <div className="mx-auto flex max-w-[1540px] flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <h1 className="font-bold text-[var(--text)]">{activeMeta.label}</h1>
+            {/* Row 2: Dedicated Horizontal Navigation Tabs + Slim Dataset Info */}
+            <div className="border-t border-[var(--border)] bg-[var(--surface-subtle)]/80 px-4 sm:px-6">
+              <div className="mx-auto flex max-w-[1540px] items-center justify-between gap-4">
+                {/* Desktop Tabs (no horizontal scrollbar, full visibility) */}
+                <nav
+                  aria-label="Menu utama"
+                  className="hidden lg:flex items-center gap-1 py-1.5 flex-wrap"
+                >
+                  {TAB_META.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeTab === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => setActiveTab(item.key)}
+                        className={`relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          isActive
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]/25'
+                            : 'text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        <span>{item.label}</span>
+                        {item.key === 'resp' && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono-num text-[10px] font-bold leading-none ${
+                              isActive
+                                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                                : 'bg-[var(--surface)] text-[var(--accent)] border border-[var(--border)]'
+                            }`}
+                          >
+                            {resp.length}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                {/* Mobile/Tablet Active View Context */}
+                <div className="flex min-w-0 items-center gap-2 py-1.5 text-xs lg:hidden">
+                  <h1 className="font-bold text-[var(--text)] shrink-0">{activeMeta.label}</h1>
                   <span className="text-[var(--muted)]" aria-hidden="true">
                     ·
                   </span>
                   <span className="truncate font-mono-num text-[11px] text-[var(--muted)]">
-                    Sumber data: {sourceName} · {rows.length} baris
+                    {sourceName} · {rows.length} baris
                   </span>
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="hidden items-center gap-1.5 font-mono-num text-[11px] text-[var(--muted)] md:inline-flex">
+
+                {/* Right Dataset Status & Quick Upload */}
+                <div className="flex items-center gap-3 py-1.5 shrink-0 text-xs">
+                  <span
+                    title={`Sumber data: ${sourceName} · ${rows.length} baris`}
+                    className="hidden items-center gap-1.5 font-mono-num text-[11px] text-[var(--muted)] lg:inline-flex"
+                  >
+                    <span className="hidden max-w-[200px] truncate xl:inline 2xl:max-w-[280px]">
+                      {sourceName}
+                    </span>
+                    <span className="hidden xl:inline" aria-hidden="true">
+                      ·
+                    </span>
+                    <span>{rows.length} baris</span>
+                  </span>
+                  <span className="hidden items-center gap-1.5 font-mono-num text-[11px] text-[var(--muted)] 2xl:inline-flex">
                     <Clock className="h-3 w-3 text-[var(--accent)]" />
                     {clockText}
                   </span>
                   <button
                     type="button"
                     onClick={() => uploadInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] hover:underline whitespace-nowrap"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] hover:underline whitespace-nowrap shrink-0"
                   >
                     <Upload className="h-3 w-3" />
                     Upload Excel
