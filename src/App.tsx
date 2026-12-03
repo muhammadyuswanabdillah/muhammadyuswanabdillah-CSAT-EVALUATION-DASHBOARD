@@ -31,6 +31,7 @@ import {
   ChevronDown,
   BellRing,
   Users,
+  History,
 } from 'lucide-react';
 import {
   ACCENT_OPTIONS,
@@ -115,6 +116,7 @@ import { ResponsesTab } from './components/ResponsesTab';
 import { TemplateTab } from './components/TemplateTab';
 import { PhonesTab } from './components/PhonesTab';
 import { GuideTab } from './components/GuideTab';
+import { UpdateLogTab } from './components/UpdateLogTab';
 import {
   ConfirmDialog,
   FormResponseNotificationModal,
@@ -143,7 +145,13 @@ import {
   logout,
   onCloudAuthChanged,
 } from './utils/googleAuth';
-import { formatCloudError } from './utils/firebase';
+import {
+  clearCloudWriteQuotaPausedToday,
+  formatCloudError,
+  isCloudWriteQuotaPausedToday,
+  isQuotaExhaustedError,
+  markCloudWriteQuotaPausedToday,
+} from './utils/firebase';
 import {
   collectTouchedTickets,
   createTeamWorkspace,
@@ -232,6 +240,12 @@ const TAB_META: Array<{
     label: 'Panduan',
     subtitle: 'Alur kerja operasional, export laporan, dan keamanan data browser',
     icon: BookOpen,
+  },
+  {
+    key: 'updates',
+    label: 'Log Update',
+    subtitle: 'Riwayat tanggal dan detail fitur yang diperbarui pada dashboard',
+    icon: History,
   },
 ];
 
@@ -581,7 +595,9 @@ export default function App() {
   const [activeWorkspaceMeta, setActiveWorkspaceMeta] = useState<TeamWorkspaceMeta | null>(null);
   const [workspaceMembers, setWorkspaceMembers] = useState<WorkspaceMemberPresence[]>([]);
   const [workspaceBookmarks, setWorkspaceBookmarks] = useState<UserWorkspaceBookmark[]>([]);
-  const [cloudQuotaPaused, setCloudQuotaPaused] = useState(false);
+  const [cloudQuotaPaused, setCloudQuotaPaused] = useState<boolean>(() =>
+    isCloudWriteQuotaPausedToday()
+  );
   const loadedDatasetVersionRef = useRef<number>(-1);
   const remoteNotifyCooldownRef = useRef<number>(0);
   const noteSyncTimersRef = useRef<Record<string, number>>({});
@@ -767,8 +783,9 @@ export default function App() {
         unsubBookmarks = null;
       }
       setCloudUser(user);
-      setCloudError(null);
-      setCloudQuotaPaused(false);
+      const pausedToday = isCloudWriteQuotaPausedToday();
+      setCloudQuotaPaused(pausedToday);
+      setCloudError(pausedToday ? formatCloudError('resource-exhausted') : null);
       lastPresenceWriteRef.current = { wsId: '', tab: 'tickets', at: 0 };
       if (!user) {
         setWorkspaceBookmarks([]);
@@ -988,57 +1005,99 @@ export default function App() {
     activeWorkspaceMeta && activeWorkspaceMeta.id === activeWorkspaceId
   );
 
-  useEffect(() => {
-    if (
-      !cloudUser ||
-      !activeWorkspaceId ||
-      !isCloudMember ||
-      !isWorkspaceMetaReady ||
-      cloudQuotaPaused
-    ) {
-      return;
+  const markCloudQuotaHit = useCallback((err: unknown) => {
+    if (isQuotaExhaustedError(err)) {
+      markCloudWriteQuotaPausedToday();
+      setCloudQuotaPaused(true);
     }
+    const msg = formatCloudError(err);
+    setCloudError(msg);
+    return msg;
+  }, []);
 
-    const pushPresence = (fromTabChange: boolean) => {
+  const touchCloudPresence = useCallback(
+    (tab: TabKey, minIntervalMs = 180_000) => {
+      if (
+        !cloudUser ||
+        !activeWorkspaceId ||
+        !isCloudMember ||
+        !isWorkspaceMetaReady ||
+        cloudQuotaPaused ||
+        isCloudWriteQuotaPausedToday()
+      ) {
+        return;
+      }
       if (typeof document !== 'undefined' && document.hidden) return;
       const now = Date.now();
       const prev = lastPresenceWriteRef.current;
       const sameWs = prev.wsId === activeWorkspaceId;
-      const sameTab = prev.tab === activeTab;
-      if (sameWs && sameTab && now - prev.at < 110_000) return;
-      if (fromTabChange && sameWs && !sameTab && now - prev.at < 15_000) return;
+      const sameTab = prev.tab === tab;
+      if (sameWs && sameTab && now - prev.at < minIntervalMs) return;
+      if (sameWs && !sameTab && now - prev.at < 30_000) return;
 
-      lastPresenceWriteRef.current = { wsId: activeWorkspaceId, tab: activeTab, at: now };
-      updateMemberPresence(activeWorkspaceId, cloudUser, activeTab).catch((err) => {
-        const raw = err instanceof Error ? err.message : String(err);
-        if (/resource-exhausted|Quota exceeded|Quota limit exceeded/i.test(raw)) {
-          setCloudQuotaPaused(true);
-          setCloudError(formatCloudError(err));
-        }
+      const myMember = workspaceMembers.find((m) => m.uid === cloudUser.uid);
+      if (
+        myMember?.lastSeenAt &&
+        now - myMember.lastSeenAt.getTime() < 180_000 &&
+        myMember.activeTab === tab
+      ) {
+        lastPresenceWriteRef.current = { wsId: activeWorkspaceId, tab, at: now };
+        return;
+      }
+
+      lastPresenceWriteRef.current = { wsId: activeWorkspaceId, tab, at: now };
+      updateMemberPresence(activeWorkspaceId, cloudUser, tab).catch((err) => {
+        markCloudQuotaHit(err);
       });
-    };
+    },
+    [
+      cloudUser,
+      activeWorkspaceId,
+      isCloudMember,
+      isWorkspaceMetaReady,
+      cloudQuotaPaused,
+      workspaceMembers,
+      markCloudQuotaHit,
+    ]
+  );
 
-    pushPresence(true);
-    const timer = window.setInterval(() => {
-      pushPresence(false);
-    }, 120_000);
-    return () => window.clearInterval(timer);
-  }, [cloudUser, activeWorkspaceId, isCloudMember, isWorkspaceMetaReady, activeTab, cloudQuotaPaused]);
+  const selectTab = useCallback(
+    (nextTab: TabKey) => {
+      setActiveTab(nextTab);
+      touchCloudPresence(nextTab, 180_000);
+    },
+    [touchCloudPresence]
+  );
+
+  const openCloudCollabModal = useCallback(() => {
+    setCloudCollabOpen(true);
+    touchCloudPresence(activeTab, 180_000);
+  }, [activeTab, touchCloudPresence]);
+
+  const handleRetryCloudSync = useCallback(() => {
+    clearCloudWriteQuotaPausedToday();
+    setCloudQuotaPaused(false);
+    setCloudError(null);
+    notify('Sinkronisasi tulis Cloud diaktifkan kembali', 'info');
+  }, [notify]);
 
   const pushTicketsToCloud = useCallback(
     (items: TicketSyncInput[]) => {
-      if (!cloudUser || !activeWorkspaceId || !items.length || cloudQuotaPaused) return;
+      if (
+        !cloudUser ||
+        !activeWorkspaceId ||
+        !items.length ||
+        cloudQuotaPaused ||
+        isCloudWriteQuotaPausedToday()
+      ) {
+        return;
+      }
       syncTicketStatesBatch(activeWorkspaceId, cloudUser, items).catch((err) => {
-        const raw = err instanceof Error ? err.message : String(err);
-        if (/resource-exhausted|Quota exceeded|Quota limit exceeded/i.test(raw)) {
-          setCloudQuotaPaused(true);
-        }
-        const msg = formatCloudError(err);
-        setCloudError(msg);
+        const msg = markCloudQuotaHit(err);
         notify(`Gagal sinkron ke Cloud: ${msg}`, 'error');
       });
     },
-    [cloudUser, activeWorkspaceId, cloudQuotaPaused, notify]
+    [cloudUser, activeWorkspaceId, cloudQuotaPaused, markCloudQuotaHit, notify]
   );
 
   const handleCloudSignIn = async () => {
@@ -1113,8 +1172,7 @@ export default function App() {
       setActiveWorkspaceId(params.workspaceId.trim());
       notify(`Ruang kerja "${params.name}" aktif & tersinkron real-time`, 'success');
     } catch (err) {
-      const msg = formatCloudError(err);
-      setCloudError(msg);
+      const msg = markCloudQuotaHit(err);
       notify(msg, 'error');
     } finally {
       setIsBusyCloud(false);
@@ -1131,8 +1189,7 @@ export default function App() {
       setActiveWorkspaceId(meta.id);
       notify(`Bergabung ke ruang kerja "${meta.name}"`, 'success');
     } catch (err) {
-      const msg = formatCloudError(err);
-      setCloudError(msg);
+      const msg = markCloudQuotaHit(err);
       notify(msg, 'error');
     } finally {
       setIsBusyCloud(false);
@@ -1149,8 +1206,7 @@ export default function App() {
       setActiveWorkspaceId(workspaceId);
       notify('Menghubungkan ke ruang kerja tim…', 'info');
     } catch (err) {
-      const msg = formatCloudError(err);
-      setCloudError(msg);
+      const msg = markCloudQuotaHit(err);
       notify(msg, 'error');
     } finally {
       setIsBusyCloud(false);
@@ -1168,7 +1224,7 @@ export default function App() {
       loadedDatasetVersionRef.current = -1;
       notify('Koneksi ruang kerja ditutup sementara (data tetap tersimpan di Cloud)', 'info');
     } catch (err) {
-      notify(formatCloudError(err), 'error');
+      notify(markCloudQuotaHit(err), 'error');
     } finally {
       setIsBusyCloud(false);
     }
@@ -1191,7 +1247,7 @@ export default function App() {
           loadedDatasetVersionRef.current = -1;
           notify('Anda telah keluar dari ruang kerja tim', 'info');
         } catch (err) {
-          notify(formatCloudError(err), 'error');
+          notify(markCloudQuotaHit(err), 'error');
         } finally {
           setIsBusyCloud(false);
         }
@@ -1215,8 +1271,7 @@ export default function App() {
       loadedDatasetVersionRef.current = nextVer;
       notify(`Dataset "${sourceName}" (${rows.length} baris) disinkronkan ke tim`, 'success');
     } catch (err) {
-      const msg = formatCloudError(err);
-      setCloudError(msg);
+      const msg = markCloudQuotaHit(err);
       notify(msg, 'error');
     } finally {
       setIsBusyCloud(false);
@@ -1258,8 +1313,7 @@ export default function App() {
       });
       notify(`${touched.length} tiket & pengaturan lokal digabungkan ke Cloud`, 'success');
     } catch (err) {
-      const msg = formatCloudError(err);
-      setCloudError(msg);
+      const msg = markCloudQuotaHit(err);
       notify(msg, 'error');
     } finally {
       setIsBusyCloud(false);
@@ -1274,8 +1328,7 @@ export default function App() {
       await syncWorkspaceSettings(activeWorkspaceMeta.id, cloudUser, { name, joinCode });
       notify('Pengaturan ruang kerja disimpan', 'success');
     } catch (err) {
-      const msg = formatCloudError(err);
-      setCloudError(msg);
+      const msg = markCloudQuotaHit(err);
       notify(msg, 'error');
     } finally {
       setIsBusyCloud(false);
@@ -1289,7 +1342,7 @@ export default function App() {
       await updateMemberRole(activeWorkspaceMeta.id, memberUid, role);
       notify(`Peran anggota diperbarui menjadi ${role === 'leader' ? 'Leader' : 'PIC'}`, 'success');
     } catch (err) {
-      notify(formatCloudError(err), 'error');
+      notify(markCloudQuotaHit(err), 'error');
     } finally {
       setIsBusyCloud(false);
     }
@@ -1308,7 +1361,7 @@ export default function App() {
           await removeWorkspaceMember(activeWorkspaceMeta.id, member.uid);
           notify(`${member.displayName} dikeluarkan dari ruang kerja`, 'info');
         } catch (err) {
-          notify(formatCloudError(err), 'error');
+          notify(markCloudQuotaHit(err), 'error');
         } finally {
           setIsBusyCloud(false);
         }
@@ -2674,7 +2727,7 @@ export default function App() {
       setActiveDriveFileId(null);
 
       const saved = writeJSON(STORAGE_KEYS.DATA, { name: file.name, rows: data });
-      if (cloudUser && activeWorkspaceMeta) {
+      if (cloudUser && activeWorkspaceMeta && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
         syncWorkspaceDataset(
           activeWorkspaceMeta.id,
           cloudUser,
@@ -2688,7 +2741,8 @@ export default function App() {
             notify(`${data.length} baris dimuat & disinkronkan ke tim Cloud`, 'success');
           })
           .catch((err) => {
-            notify(`Dimuat lokal, gagal sinkron ke Cloud: ${formatCloudError(err)}`, 'warning');
+            const msg = markCloudQuotaHit(err);
+            notify(`Dimuat lokal, gagal sinkron ke Cloud: ${msg}`, 'warning');
           });
       }
       const activeToken = getAccessToken();
@@ -3156,9 +3210,10 @@ export default function App() {
 
   const handleSaveTemplate = (group: TemplateGroup, text: string, emailSubject?: string) => {
     const syncTpl = (patch: Parameters<typeof syncWorkspaceSettings>[2]) => {
-      if (cloudUser && activeWorkspaceId) {
+      if (cloudUser && activeWorkspaceId && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
         syncWorkspaceSettings(activeWorkspaceId, cloudUser, patch).catch((err) => {
-          notify(`Gagal sinkron template ke Cloud: ${formatCloudError(err)}`, 'warning');
+          const msg = markCloudQuotaHit(err);
+          notify(`Gagal sinkron template ke Cloud: ${msg}`, 'warning');
         });
       }
     };
@@ -3257,7 +3312,7 @@ export default function App() {
         type="button"
         onClick={() => {
           closeAfter?.();
-          setCloudCollabOpen(true);
+          openCloudCollabModal();
           setMobileMenuOpen(false);
         }}
         className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-subtle)]"
@@ -3566,13 +3621,13 @@ export default function App() {
   );
 
   const onlineTeammateCount = workspaceMembers.filter(
-    (m) => m.lastSeenAt && Date.now() - m.lastSeenAt.getTime() < 4 * 60 * 1000
+    (m) => m.lastSeenAt && Date.now() - m.lastSeenAt.getTime() < 10 * 60 * 1000
   ).length;
 
   const renderCloudCollabButton = () => (
     <button
       type="button"
-      onClick={() => setCloudCollabOpen(true)}
+      onClick={openCloudCollabModal}
       title={
         activeWorkspaceMeta
           ? `Terhubung ke "${activeWorkspaceMeta.name}" (${onlineTeammateCount} tim online)`
@@ -3722,7 +3777,7 @@ export default function App() {
                   type="button"
                   title={item.label}
                   onClick={() => {
-                    setActiveTab(item.key);
+                    selectTab(item.key);
                     setMobileMenuOpen(false);
                   }}
                   className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-semibold transition-colors ${
@@ -4032,7 +4087,7 @@ export default function App() {
                       <button
                         key={item.key}
                         type="button"
-                        onClick={() => setActiveTab(item.key)}
+                        onClick={() => selectTab(item.key)}
                         className={`relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                           isActive
                             ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]/25'
@@ -4251,9 +4306,9 @@ export default function App() {
                   } catch {
                     // ignore
                   }
-                  if (cloudUser && activeWorkspaceId) {
+                  if (cloudUser && activeWorkspaceId && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
                     syncWorkspaceSettings(activeWorkspaceId, cloudUser, { fuDaysThreshold: v }).catch(
-                      () => {}
+                      (err) => markCloudQuotaHit(err)
                     );
                   }
                 }}
@@ -4264,10 +4319,10 @@ export default function App() {
                   } catch {
                     // ignore
                   }
-                  if (cloudUser && activeWorkspaceId) {
+                  if (cloudUser && activeWorkspaceId && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
                     syncWorkspaceSettings(activeWorkspaceId, cloudUser, {
                       slaHoursThreshold: v,
-                    }).catch(() => {});
+                    }).catch((err) => markCloudQuotaHit(err));
                   }
                 }}
                 onChangePageSize={(v) => {
@@ -4358,9 +4413,9 @@ export default function App() {
                   } catch {
                     // ignore
                   }
-                  if (cloudUser && activeWorkspaceId) {
+                  if (cloudUser && activeWorkspaceId && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
                     syncWorkspaceSettings(activeWorkspaceId, cloudUser, { target: t }).catch(
-                      () => {}
+                      (err) => markCloudQuotaHit(err)
                     );
                   }
                 }}
@@ -4386,9 +4441,9 @@ export default function App() {
                 isLoadingSheet={isLoadingSheet}
                 onChangeRespUrl={(u) => {
                   setRespUrl(u);
-                  if (cloudUser && activeWorkspaceId) {
+                  if (cloudUser && activeWorkspaceId && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
                     syncWorkspaceSettings(activeWorkspaceId, cloudUser, { respUrl: u }).catch(
-                      () => {}
+                      (err) => markCloudQuotaHit(err)
                     );
                   }
                 }}
@@ -4459,6 +4514,8 @@ export default function App() {
             )}
 
             {activeTab === 'guide' && <GuideTab />}
+
+            {activeTab === 'updates' && <UpdateLogTab />}
           </div>
         </main>
 
@@ -4549,7 +4606,7 @@ export default function App() {
         onRemindLater={() => setRespNotifOpen(false)}
         onGoToRespTab={() => {
           markAllCurrentRespSeen();
-          setActiveTab('resp');
+          selectTab('resp');
         }}
         onOpenDetail={setDetailResp}
         onMarkTicketsStatus={(tickets, newStatus) => {
@@ -4637,12 +4694,14 @@ export default function App() {
         isSigningIn={isSigningInCloud}
         isBusy={isBusyCloud}
         cloudError={cloudError}
+        quotaPaused={cloudQuotaPaused}
         activeWorkspace={activeWorkspaceMeta}
         members={workspaceMembers}
         bookmarks={workspaceBookmarks}
         localSourceName={sourceName}
         localRowCount={rows.length}
         onClose={() => setCloudCollabOpen(false)}
+        onRetryCloudSync={handleRetryCloudSync}
         onSignIn={handleCloudSignIn}
         onSignOut={handleCloudSignOut}
         onCreateWorkspace={handleCreateCloudWorkspace}

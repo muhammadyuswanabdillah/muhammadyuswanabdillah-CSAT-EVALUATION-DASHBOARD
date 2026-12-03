@@ -1,0 +1,180 @@
+export type UpdateCategory = 'Fitur Baru' | 'Peningkatan' | 'Perbaikan';
+
+export interface UpdateItem {
+  id: string;
+  category: UpdateCategory;
+  area: string;
+  title: string;
+  description: string;
+  details?: string[];
+}
+
+export interface ChangelogRelease {
+  id: string;
+  date: string;
+  isoDate: string;
+  version: string;
+  summary: string;
+  isLatest?: boolean;
+  items: UpdateItem[];
+}
+
+export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    id: '2026-12-03',
+    date: '03 Desember 2026',
+    isoDate: '2026-12-03',
+    version: 'v2.4',
+    summary:
+      'Penambahan menu Log Update, pembaruan Panduan menyeluruh, tombol Call langsung ke nomor distributor, serta penguatan stabilitas sinkronisasi Cloud.',
+    isLatest: true,
+    items: [
+      {
+        id: 'upd-log-and-guide',
+        category: 'Fitur Baru',
+        area: 'Log Update & Panduan',
+        title: 'Menu Log Update & Pembaruan Panduan',
+        description:
+          'Menambahkan menu khusus Log Update yang merangkum tanggal serta rincian fitur yang diperbarui, sekaligus memperbarui seluruh isi Panduan dashboard.',
+        details: [
+          'Tersedia pencarian kata kunci dan filter kategori (Fitur Baru, Peningkatan, Perbaikan) pada Log Update.',
+          'Panduan kini mencakup seluruh fitur terbaru termasuk tombol Call, Reminder WA, Tim Cloud, notifikasi popup respons, aksi massal, dan pelacakan SLA.',
+        ],
+      },
+      {
+        id: 'upd-call-button',
+        category: 'Fitur Baru',
+        area: 'Tiket & Kirim WA',
+        title: 'Tombol Call ke Nomor Distributor',
+        description:
+          'Menambahkan tombol Call tepat di atas tombol Kirim WA / Follow-up WA untuk menghubungi nomor telepon distributor secara langsung.',
+        details: [
+          'Membuka dialer panggilan (tel:) memakai nomor penerima aktif termasuk nomor hasil koreksi di tab Nama & Nomor.',
+          'Setiap klik Call otomatis tercatat ke riwayat aktivitas tiket tanpa mengubah status kirim WA.',
+        ],
+      },
+      {
+        id: 'upd-cloud-quota-stability',
+        category: 'Perbaikan',
+        area: 'Kolaborasi Tim Cloud',
+        title: 'Stabilitas Sinkronisasi Cloud & Penanganan Kuota Harian',
+        description:
+          'Mengatasi error retry berulang saat kuota tulis harian database cloud tercapai agar aplikasi tetap lancar digunakan.',
+        details: [
+          'Memindahkan penulisan data tim ke jalur REST langsung untuk menghindari loop backoff di latar belakang.',
+          'Menandai jeda tulis kuota secara persisten hingga reset harian pukul 15.00 WIB serta menyediakan tombol Coba Aktifkan Lagi di modal Tim Cloud.',
+          'Menghapus heartbeat kehadiran otomatis saat muat halaman agar pemakaian kuota tim jauh lebih hemat.',
+        ],
+      },
+    ],
+  },
+  {
+    id: '2026-12-02',
+    date: '02 Desember 2026',
+    isoDate: '2026-12-02',
+    version: 'v2.3',
+    summary:
+      'Penambahan Template & tombol Reminder WA, perapian layout Top Nav, peningkatan pencocokan respons form tiket internal, serta kolaborasi Tim Cloud real-time.',
+    items: [
+      {
+        id: 'upd-reminder-wa',
+        category: 'Fitur Baru',
+        area: 'Template WA & Tiket',
+        title: 'Template & Tombol Reminder Follow-up WA',
+        description:
+          'Menambahkan template khusus Reminder Follow-up WA beserta tombol Reminder WA langsung di bawah tombol Kirim WA pada tabel tiket.',
+        details: [
+          'Mendukung penegasan *Reminder* berformat tebal WhatsApp serta seluruh variabel data tiket dan rating CSAT.',
+          'Aktivitas pengiriman reminder ikut tercatat pada log riwayat masing-masing tiket.',
+        ],
+      },
+      {
+        id: 'upd-topnav-cleanup',
+        category: 'Perbaikan',
+        area: 'Tampilan & Layout',
+        title: 'Perapian Layout Top Nav Tanpa Scrollbar Horizontal',
+        description:
+          'Menata ulang header mode Top Nav menjadi dua baris terstruktur agar seluruh tombol navigasi dan kontrol cepat terlihat penuh.',
+        details: [
+          'Menghilangkan scrollbar horizontal pada bilah tab desktop dan merapikan tampilan konteks halaman di perangkat mobile.',
+        ],
+      },
+      {
+        id: 'upd-form-match-internal',
+        category: 'Perbaikan',
+        area: 'Respons Form',
+        title: 'Pencocokan Respons Form untuk Tiket Kode Internal',
+        description:
+          'Memperbaiki pencocokan respons Google Form pada tiket yang memakai kode internal (seperti DMS/2026/11/01613) agar status form langsung terbaca Sudah Isi.',
+        details: [
+          'Mendeteksi kode distributor yang tercantum di dalam kolom Deskripsi, Root Cause, maupun Resolusi tiket.',
+          'Menambahkan pencocokan cadangan berdasarkan alamat email requestor saat kode distributor di kolom utama berbeda.',
+        ],
+      },
+      {
+        id: 'upd-cloud-collab-and-popup',
+        category: 'Fitur Baru',
+        area: 'Tim Cloud & Respons Form',
+        title: 'Kolaborasi Tim Multi-User Real-time & Popup Notifikasi Respons',
+        description:
+          'Menghadirkan sinkronisasi cloud real-time antar PIC & Leader serta popup pemberitahuan otomatis ketika ada respons Google Form baru.',
+        details: [
+          'Masuk memakai akun Google lalu buat atau gabung tim dengan ID Tim dan Kode Gabung tanpa perlu kirim file manual.',
+          'Status tindak lanjut, catatan, riwayat aktivitas, template, dan dataset otomatis tersinkron ke seluruh anggota tim.',
+          'Popup notifikasi menampilkan ringkasan respons baru beserta tombol cepat untuk membuka daftar Respons Form.',
+        ],
+      },
+    ],
+  },
+  {
+    id: '2026-12-01',
+    date: '01 Desember 2026',
+    isoDate: '2026-12-01',
+    version: 'v2.2',
+    summary:
+      'Peluncuran aksi massal tiket, preset filter cepat, riwayat aktivitas + SLA, analisis topik keluhan di grafik, template follow-up & email terpisah, serta opsi layout.',
+    items: [
+      {
+        id: 'upd-bulk-preset-sla',
+        category: 'Fitur Baru',
+        area: 'Tiket & Kirim WA',
+        title: 'Aksi Massal, Preset Filter Cepat & Pelacakan SLA',
+        description:
+          'Mempercepat tindak lanjut banyak tiket sekaligus dan memantau ketepatan waktu penanganan tiket rating rendah.',
+        details: [
+          'Checkbox multi-pilih tiket untuk ubah status massal, tambah/timpa catatan massal, atau jalankan Kirim berurutan.',
+          'Preset filter cepat: Prioritas Rating <= 2, Siap Follow-up, Perlu Cek Nomor, dan Lewat SLA, plus filter Agent L1 serta rentang tanggal.',
+          'Modal Riwayat Aktivitas tiket mencatat setiap perubahan status, catatan, WA, Email, dan evaluasi batas jam SLA.',
+        ],
+      },
+      {
+        id: 'upd-chart-complaints',
+        category: 'Fitur Baru',
+        area: 'Grafik CSAT',
+        title: 'Analisis Topik Keluhan & Progres Penyelesaian Agent L1',
+        description:
+          'Menambahkan panel analitik penyebab rating rendah, grafik tahap bermasalah dari form respons, serta tabel progres tindak lanjut per Agent L1.',
+        details: [
+          'Merangkum topik keluhan terbanyak dan sorotan permintaan ganti agent agar evaluasi lebih terarah.',
+          'Menampilkan persentase penyelesaian dan jumlah tiket lewat SLA per masing-masing Agent L1.',
+        ],
+      },
+      {
+        id: 'upd-tpl-followup-email',
+        category: 'Fitur Baru',
+        area: 'Template WA & Email',
+        title: 'Template Pengingat Follow-up WA & Email Terpisah',
+        description:
+          'Memisahkan format pesan pengingat follow-up WA dan menyediakan editor subjek serta isi email khusus untuk tiket tanpa nomor WA valid.',
+      },
+      {
+        id: 'upd-layout-drive',
+        category: 'Peningkatan',
+        area: 'Tampilan & Kelola Data',
+        title: 'Pilihan 3 Mode Layout Dashboard & Sync Google Drive',
+        description:
+          'Menambahkan opsi layout Sidebar Klasik, Top Nav, dan Mode Fokus beserta integrasi simpan/muat snapshot Google Drive.',
+      },
+    ],
+  },
+];

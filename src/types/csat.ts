@@ -51,7 +51,7 @@ export interface ThemeSettings {
   layout?: LayoutMode;
 }
 
-export type TabKey = 'tickets' | 'chart' | 'resp' | 'tpl' | 'phone' | 'guide';
+export type TabKey = 'tickets' | 'chart' | 'resp' | 'tpl' | 'phone' | 'guide' | 'updates';
 
 export type SortKey = '' | 'ticket' | 'dt' | 'req' | 'agent' | 'rating' | 'status';
 

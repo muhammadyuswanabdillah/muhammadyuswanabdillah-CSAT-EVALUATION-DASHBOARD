@@ -33,12 +33,14 @@ interface TeamCollabModalProps {
   isSigningIn: boolean;
   isBusy: boolean;
   cloudError: string | null;
+  quotaPaused?: boolean;
   activeWorkspace: TeamWorkspaceMeta | null;
   members: WorkspaceMemberPresence[];
   bookmarks: UserWorkspaceBookmark[];
   localSourceName: string;
   localRowCount: number;
   onClose: () => void;
+  onRetryCloudSync?: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
   onCreateWorkspace: (params: {
@@ -66,6 +68,7 @@ const TAB_LABELS: Record<TabKey, string> = {
   tpl: 'Template WA & Email',
   phone: 'Nama & Nomor',
   guide: 'Panduan',
+  updates: 'Log Update',
 };
 
 export const TeamCollabModal: React.FC<TeamCollabModalProps> = ({
@@ -74,12 +77,14 @@ export const TeamCollabModal: React.FC<TeamCollabModalProps> = ({
   isSigningIn,
   isBusy,
   cloudError,
+  quotaPaused = false,
   activeWorkspace,
   members,
   bookmarks,
   localSourceName,
   localRowCount,
   onClose,
+  onRetryCloudSync,
   onSignIn,
   onSignOut,
   onCreateWorkspace,
@@ -121,7 +126,7 @@ export const TeamCollabModal: React.FC<TeamCollabModalProps> = ({
 
   const nowMs = Date.now();
   const isMemberOnline = (m: WorkspaceMemberPresence) =>
-    Boolean(m.lastSeenAt && nowMs - m.lastSeenAt.getTime() < 4 * 60 * 1000);
+    Boolean(m.lastSeenAt && nowMs - m.lastSeenAt.getTime() < 10 * 60 * 1000);
 
   const onlineMembers = members.filter(isMemberOnline);
   const sortedMembers = [...members].sort((a, b) => {
@@ -190,7 +195,28 @@ export const TeamCollabModal: React.FC<TeamCollabModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
-          {cloudError && (
+          {quotaPaused && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--warning)]/45 bg-[var(--warning-soft)] px-4 py-3 text-xs leading-relaxed text-[var(--warning)]">
+              <div className="min-w-0 flex-1">
+                <strong>Sinkronisasi Tulis Cloud Dijeda Sementara:</strong> Kuota tulis harian
+                gratis Firestore telah tercapai untuk hari ini (reset otomatis setiap pukul 15:00
+                WIB). Pembacaan real-time, penyimpanan browser, dan Sync Google Drive tetap
+                berfungsi normal.
+              </div>
+              {onRetryCloudSync && (
+                <button
+                  type="button"
+                  onClick={onRetryCloudSync}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--warning)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--warning)] hover:bg-[var(--warning)] hover:text-white"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Coba Aktifkan Lagi
+                </button>
+              )}
+            </div>
+          )}
+
+          {cloudError && !quotaPaused && (
             <div className="rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-3 text-xs leading-relaxed text-[var(--danger)]">
               {cloudError}
             </div>

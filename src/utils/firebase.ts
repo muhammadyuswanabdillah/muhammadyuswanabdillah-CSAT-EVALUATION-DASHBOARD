@@ -1,11 +1,71 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getFirestore as getFirestoreLite } from 'firebase/firestore/lite';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const dbLite = getFirestoreLite(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+const CLOUD_QUOTA_PAUSE_KEY = 'csat_cloud_write_paused_pt_day_v1';
+
+export function getPacificDayKey(date = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date);
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+export function isQuotaExhaustedError(error: unknown): boolean {
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  let msg = raw;
+  try {
+    const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
+    if (parsed && typeof parsed.error === 'string') {
+      msg = parsed.error;
+    }
+  } catch {
+    // not JSON
+  }
+  return /resource-exhausted|Quota exceeded|Quota limit exceeded/i.test(msg);
+}
+
+export function isCloudWriteQuotaPausedToday(): boolean {
+  try {
+    const savedDay = localStorage.getItem(CLOUD_QUOTA_PAUSE_KEY);
+    if (!savedDay) return false;
+    const todayPt = getPacificDayKey();
+    if (savedDay === todayPt) return true;
+    localStorage.removeItem(CLOUD_QUOTA_PAUSE_KEY);
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function markCloudWriteQuotaPausedToday(): void {
+  try {
+    localStorage.setItem(CLOUD_QUOTA_PAUSE_KEY, getPacificDayKey());
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearCloudWriteQuotaPausedToday(): void {
+  try {
+    localStorage.removeItem(CLOUD_QUOTA_PAUSE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -64,7 +124,12 @@ export function handleFirestoreError(
 ): never {
   const errInfo = buildFirestoreErrorInfo(error, operationType, path);
   const serialized = JSON.stringify(errInfo);
-  console.error('Firestore Error: ', serialized);
+  if (isQuotaExhaustedError(error)) {
+    markCloudWriteQuotaPausedToday();
+    console.warn('Firestore quota pause active: ', serialized);
+  } else {
+    console.error('Firestore Error: ', serialized);
+  }
   throw new Error(serialized);
 }
 
@@ -85,7 +150,7 @@ export function formatCloudError(error: unknown): string {
     return `Kuota baca harian gratis Firestore tercapai dan akan direset besok. Cek detail database di: ${upgradeUrl}`;
   }
   if (/resource-exhausted|Quota exceeded|Quota limit exceeded/i.test(msg)) {
-    return 'Kuota tulis harian gratis Firestore tercapai (reset otomatis setiap hari). Perubahan tetap tersimpan aman di browser.';
+    return 'Kuota tulis harian gratis Firestore tercapai (reset otomatis setiap hari pukul 00:00 PST / 15:00 WIB). Perubahan tetap tersimpan aman di browser dan bisa dibagikan via Google Drive.';
   }
   if (/Missing or insufficient permissions|permission-denied/i.test(msg)) {
     return 'Akses ditolak Firestore (pastikan akun Google terverifikasi, ID ruang kerja & kode gabung benar, atau Anda masih terdaftar sebagai anggota).';

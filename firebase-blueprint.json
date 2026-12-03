@@ -286,7 +286,7 @@
         },
         "activeTab": {
           "type": "string",
-          "enum": ["tickets", "chart", "resp", "tpl", "phone", "guide"],
+          "enum": ["tickets", "chart", "resp", "tpl", "phone", "guide", "updates"],
           "description": "Current tab being viewed by this teammate."
         },
         "joinedAt": {

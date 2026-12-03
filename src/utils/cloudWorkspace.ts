@@ -1,19 +1,22 @@
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
   onSnapshot,
   query,
-  serverTimestamp,
-  setDoc,
   Timestamp,
-  updateDoc,
   where,
-  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
+import {
+  deleteDoc as deleteDocLite,
+  doc as docLite,
+  serverTimestamp as serverTimestampLite,
+  setDoc as setDocLite,
+  updateDoc as updateDocLite,
+  writeBatch as writeBatchLite,
+} from 'firebase/firestore/lite';
 import type { User } from 'firebase/auth';
 import {
   DEFAULT_EMAIL_BODY,
@@ -35,7 +38,23 @@ import type {
   WorkspaceMemberPresence,
   WorkspaceRole,
 } from '../types/csat';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  db,
+  dbLite,
+  handleFirestoreError,
+  isCloudWriteQuotaPausedToday,
+  OperationType,
+} from './firebase';
+
+function assertWriteAllowed(operationType: OperationType, path: string): void {
+  if (isCloudWriteQuotaPausedToday()) {
+    handleFirestoreError(
+      new Error('FirebaseError: [code=resource-exhausted]: Quota limit exceeded.'),
+      operationType,
+      path
+    );
+  }
+}
 
 export const CHUNK_SIZE = 150;
 export const WORKSPACE_ID_REGEX = /^[a-zA-Z0-9_-]{3,64}$/;
@@ -124,6 +143,7 @@ export async function ensureUserProfile(
 ): Promise<string> {
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
+  const liteRef = docLite(dbLite, 'users', user.uid);
   const displayName = sanitizeDisplayName(user);
   const email = clampStr(user.email || `${user.uid}@user.local`, 160);
 
@@ -132,13 +152,14 @@ export async function ensureUserProfile(
     if (!snap.exists()) {
       const initialWs =
         activeWorkspaceId && WORKSPACE_ID_REGEX.test(activeWorkspaceId) ? activeWorkspaceId : '';
-      await setDoc(ref, {
+      assertWriteAllowed(OperationType.WRITE, path);
+      await setDocLite(liteRef, {
         uid: user.uid,
         email,
         displayName,
         activeWorkspaceId: initialWs,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        createdAt: serverTimestampLite(),
+        updatedAt: serverTimestampLite(),
       });
       return initialWs;
     }
@@ -162,11 +183,12 @@ export async function ensureUserProfile(
       return nextWs;
     }
 
-    await updateDoc(ref, {
+    assertWriteAllowed(OperationType.WRITE, path);
+    await updateDocLite(liteRef, {
       email,
       displayName,
       activeWorkspaceId: nextWs,
-      updatedAt: serverTimestamp(),
+      updatedAt: serverTimestampLite(),
     });
     return nextWs;
   } catch (error) {
@@ -247,17 +269,20 @@ export async function createTeamWorkspace(input: CreateWorkspaceInput): Promise<
     throw new Error('Nama ruang kerja minimal 2 karakter.');
   }
 
+  assertWriteAllowed(OperationType.CREATE, `workspaces/${workspaceId}`);
+
   const displayName = sanitizeDisplayName(input.user);
   const rowsToUpload = input.carryLocalData ? sanitizeTicketRows(input.rows) : [];
   const chunkCount = rowsToUpload.length ? Math.ceil(rowsToUpload.length / CHUNK_SIZE) : 0;
   const datasetVersion = rowsToUpload.length ? 1 : 0;
 
-  const wsRef = doc(db, 'workspaces', workspaceId);
-  const memberRef = doc(db, 'workspaces', workspaceId, 'members', input.user.uid);
-  const bookmarkRef = doc(db, 'users', input.user.uid, 'workspaces', workspaceId);
-  const profileRef = doc(db, 'users', input.user.uid);
+  const wsRef = docLite(dbLite, 'workspaces', workspaceId);
+  const memberRef = docLite(dbLite, 'workspaces', workspaceId, 'members', input.user.uid);
+  const bookmarkRef = docLite(dbLite, 'users', input.user.uid, 'workspaces', workspaceId);
+  const profileReadRef = doc(db, 'users', input.user.uid);
+  const profileLiteRef = docLite(dbLite, 'users', input.user.uid);
 
-  const batch = writeBatch(db);
+  const batch = writeBatchLite(dbLite);
   batch.set(wsRef, {
     id: workspaceId,
     name,
@@ -279,8 +304,8 @@ export async function createTeamWorkspace(input: CreateWorkspaceInput): Promise<
     tplEmailSubject: clampStr(input.tplEmailSubject || DEFAULT_EMAIL_SUBJECT, 500),
     tplEmailBody: clampStr(input.tplEmailBody || DEFAULT_EMAIL_BODY, 10000),
     respUrl: clampStr(input.respUrl || RESP_DEFAULT_URL, 1000),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+    createdAt: serverTimestampLite(),
+    updatedAt: serverTimestampLite(),
     updatedByUid: input.user.uid,
     updatedByName: displayName,
   });
@@ -292,8 +317,8 @@ export async function createTeamWorkspace(input: CreateWorkspaceInput): Promise<
     role: 'leader' as WorkspaceRole,
     joinCodeUsed: joinCode,
     activeTab: 'tickets' as TabKey,
-    joinedAt: serverTimestamp(),
-    lastSeenAt: serverTimestamp(),
+    joinedAt: serverTimestampLite(),
+    lastSeenAt: serverTimestampLite(),
   });
 
   batch.set(bookmarkRef, {
@@ -301,28 +326,28 @@ export async function createTeamWorkspace(input: CreateWorkspaceInput): Promise<
     workspaceId,
     workspaceName: name,
     role: 'leader' as WorkspaceRole,
-    joinedAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+    joinedAt: serverTimestampLite(),
+    updatedAt: serverTimestampLite(),
   });
 
   try {
-    const profileSnap = await getDoc(profileRef);
+    const profileSnap = await getDoc(profileReadRef);
     const email = clampStr(input.user.email || `${input.user.uid}@user.local`, 160);
     if (!profileSnap.exists()) {
-      batch.set(profileRef, {
+      batch.set(profileLiteRef, {
         uid: input.user.uid,
         email,
         displayName,
         activeWorkspaceId: workspaceId,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        createdAt: serverTimestampLite(),
+        updatedAt: serverTimestampLite(),
       });
     } else {
-      batch.update(profileRef, {
+      batch.update(profileLiteRef, {
         email,
         displayName,
         activeWorkspaceId: workspaceId,
-        updatedAt: serverTimestamp(),
+        updatedAt: serverTimestampLite(),
       });
     }
     await batch.commit();
@@ -368,27 +393,30 @@ export async function joinTeamWorkspace(
     throw new Error('Kode Gabung harus 4–32 karakter (huruf, angka, - atau _).');
   }
 
+  assertWriteAllowed(OperationType.CREATE, `workspaces/${workspaceId}/members/${user.uid}`);
+
   const displayName = sanitizeDisplayName(user);
-  const memberRef = doc(db, 'workspaces', workspaceId, 'members', user.uid);
+  const memberReadRef = doc(db, 'workspaces', workspaceId, 'members', user.uid);
+  const memberLiteRef = docLite(dbLite, 'workspaces', workspaceId, 'members', user.uid);
   const wsRef = doc(db, 'workspaces', workspaceId);
 
   try {
-    const existingMember = await getDoc(memberRef).catch(() => null);
+    const existingMember = await getDoc(memberReadRef).catch(() => null);
     if (!existingMember || !existingMember.exists()) {
-      await setDoc(memberRef, {
+      await setDocLite(memberLiteRef, {
         uid: user.uid,
         workspaceId,
         displayName,
         role: 'pic' as WorkspaceRole,
         joinCodeUsed: joinCode,
         activeTab: 'tickets' as TabKey,
-        joinedAt: serverTimestamp(),
-        lastSeenAt: serverTimestamp(),
+        joinedAt: serverTimestampLite(),
+        lastSeenAt: serverTimestampLite(),
       });
     } else {
-      await updateDoc(memberRef, {
+      await updateDocLite(memberLiteRef, {
         displayName,
-        lastSeenAt: serverTimestamp(),
+        lastSeenAt: serverTimestampLite(),
       });
     }
   } catch (error) {
@@ -406,26 +434,27 @@ export async function joinTeamWorkspace(
     handleFirestoreError(error, OperationType.GET, `workspaces/${workspaceId}`);
   }
 
-  const bookmarkRef = doc(db, 'users', user.uid, 'workspaces', workspaceId);
+  const bookmarkReadRef = doc(db, 'users', user.uid, 'workspaces', workspaceId);
+  const bookmarkLiteRef = docLite(dbLite, 'users', user.uid, 'workspaces', workspaceId);
   try {
-    const memberSnap = await getDoc(memberRef);
+    const memberSnap = await getDoc(memberReadRef);
     const role: WorkspaceRole =
       memberSnap.exists() && memberSnap.data().role === 'leader' ? 'leader' : 'pic';
-    const bmSnap = await getDoc(bookmarkRef);
+    const bmSnap = await getDoc(bookmarkReadRef);
     if (!bmSnap.exists()) {
-      await setDoc(bookmarkRef, {
+      await setDocLite(bookmarkLiteRef, {
         uid: user.uid,
         workspaceId,
         workspaceName: wsMeta.name,
         role,
-        joinedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        joinedAt: serverTimestampLite(),
+        updatedAt: serverTimestampLite(),
       });
     } else {
-      await updateDoc(bookmarkRef, {
+      await updateDocLite(bookmarkLiteRef, {
         workspaceName: wsMeta.name,
         role,
-        updatedAt: serverTimestamp(),
+        updatedAt: serverTimestampLite(),
       });
     }
     await ensureUserProfile(user, workspaceId);
@@ -443,15 +472,17 @@ export async function leaveTeamWorkspace(
 ): Promise<void> {
   if (!isOwnerUser) {
     const memberPath = `workspaces/${workspaceId}/members/${user.uid}`;
+    assertWriteAllowed(OperationType.DELETE, memberPath);
     try {
-      await deleteDoc(doc(db, 'workspaces', workspaceId, 'members', user.uid));
+      await deleteDocLite(docLite(dbLite, 'workspaces', workspaceId, 'members', user.uid));
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, memberPath);
     }
   }
   const bookmarkPath = `users/${user.uid}/workspaces/${workspaceId}`;
+  assertWriteAllowed(OperationType.DELETE, bookmarkPath);
   try {
-    await deleteDoc(doc(db, 'users', user.uid, 'workspaces', workspaceId));
+    await deleteDocLite(docLite(dbLite, 'users', user.uid, 'workspaces', workspaceId));
     await ensureUserProfile(user, '');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, bookmarkPath);
@@ -702,14 +733,15 @@ export async function syncTicketStatesBatch(
   items: TicketSyncInput[]
 ): Promise<void> {
   if (!items.length) return;
+  assertWriteAllowed(OperationType.WRITE, `workspaces/${workspaceId}/tickets`);
   const displayName = sanitizeDisplayName(user);
 
   for (let i = 0; i < items.length; i += 400) {
     const slice = items.slice(i, i + 400);
-    const batch = writeBatch(db);
+    const batch = writeBatchLite(dbLite);
     slice.forEach((item) => {
       const ticketId = encodeTicketDocId(item.ticketNo);
-      const ref = doc(db, 'workspaces', workspaceId, 'tickets', ticketId);
+      const ref = docLite(dbLite, 'workspaces', workspaceId, 'tickets', ticketId);
       batch.set(ref, {
         workspaceId,
         ticketNo: clampStr(item.ticketNo, 120, ticketId),
@@ -720,7 +752,7 @@ export async function syncTicketStatesBatch(
         phoneOverride: clampStr(item.phoneOverride, 32, ''),
         nameOverride: clampStr(item.nameOverride, 120, ''),
         history: sanitizeHistory(item.history),
-        updatedAt: serverTimestamp(),
+        updatedAt: serverTimestampLite(),
         updatedByUid: user.uid,
         updatedByName: displayName,
       });
@@ -740,19 +772,20 @@ async function uploadChunksOnly(
   cleanRows: TicketRow[],
   datasetVersion: number
 ): Promise<number> {
+  assertWriteAllowed(OperationType.WRITE, `workspaces/${workspaceId}/chunks`);
   const totalChunks = Math.ceil(cleanRows.length / CHUNK_SIZE);
   for (let startChunk = 0; startChunk < totalChunks; startChunk += 100) {
-    const batch = writeBatch(db);
+    const batch = writeBatchLite(dbLite);
     const endChunk = Math.min(totalChunks, startChunk + 100);
     for (let idx = startChunk; idx < endChunk; idx++) {
       const slice = cleanRows.slice(idx * CHUNK_SIZE, (idx + 1) * CHUNK_SIZE);
-      const chunkRef = doc(db, 'workspaces', workspaceId, 'chunks', `chunk-${idx}`);
+      const chunkRef = docLite(dbLite, 'workspaces', workspaceId, 'chunks', `chunk-${idx}`);
       batch.set(chunkRef, {
         workspaceId,
         chunkIndex: idx,
         datasetVersion,
         rows: slice,
-        updatedAt: serverTimestamp(),
+        updatedAt: serverTimestampLite(),
         updatedByUid: uid,
       });
     }
@@ -773,6 +806,8 @@ export async function syncWorkspaceDataset(
   prevChunkCount: number,
   prevVersion: number
 ): Promise<number> {
+  const wsPath = `workspaces/${workspaceId}`;
+  assertWriteAllowed(OperationType.UPDATE, wsPath);
   const cleanRows = sanitizeTicketRows(rows);
   if (cleanRows.length > 50000) {
     throw new Error('Dataset maksimal 50.000 baris untuk sinkronisasi cloud.');
@@ -781,9 +816,9 @@ export async function syncWorkspaceDataset(
   const newChunkCount = cleanRows.length ? await uploadChunksOnly(workspaceId, user.uid, cleanRows, nextVersion) : 0;
 
   if (prevChunkCount > newChunkCount) {
-    const delBatch = writeBatch(db);
+    const delBatch = writeBatchLite(dbLite);
     for (let idx = newChunkCount; idx < prevChunkCount; idx++) {
-      delBatch.delete(doc(db, 'workspaces', workspaceId, 'chunks', `chunk-${idx}`));
+      delBatch.delete(docLite(dbLite, 'workspaces', workspaceId, 'chunks', `chunk-${idx}`));
     }
     try {
       await delBatch.commit();
@@ -793,14 +828,13 @@ export async function syncWorkspaceDataset(
   }
 
   const displayName = sanitizeDisplayName(user);
-  const wsPath = `workspaces/${workspaceId}`;
   try {
-    await updateDoc(doc(db, 'workspaces', workspaceId), {
+    await updateDocLite(docLite(dbLite, 'workspaces', workspaceId), {
       sourceName: clampStr(sourceName || DEFAULT_SOURCE, 160, DEFAULT_SOURCE),
       rowCount: cleanRows.length,
       chunkCount: newChunkCount,
       datasetVersion: nextVersion,
-      updatedAt: serverTimestamp(),
+      updatedAt: serverTimestampLite(),
       updatedByUid: user.uid,
       updatedByName: displayName,
     });
@@ -829,9 +863,11 @@ export async function syncWorkspaceSettings(
     respUrl: string;
   }>
 ): Promise<void> {
+  const wsPath = `workspaces/${workspaceId}`;
+  assertWriteAllowed(OperationType.UPDATE, wsPath);
   const displayName = sanitizeDisplayName(user);
   const payload: Record<string, unknown> = {
-    updatedAt: serverTimestamp(),
+    updatedAt: serverTimestampLite(),
     updatedByUid: user.uid,
     updatedByName: displayName,
   };
@@ -867,9 +903,8 @@ export async function syncWorkspaceSettings(
   }
   if (patch.respUrl !== undefined) payload.respUrl = clampStr(patch.respUrl, 1000, '');
 
-  const wsPath = `workspaces/${workspaceId}`;
   try {
-    await updateDoc(doc(db, 'workspaces', workspaceId), payload);
+    await updateDocLite(docLite(dbLite, 'workspaces', workspaceId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, wsPath);
   }
@@ -881,11 +916,12 @@ export async function updateMemberPresence(
   activeTab: TabKey
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/members/${user.uid}`;
+  assertWriteAllowed(OperationType.UPDATE, path);
   try {
-    await updateDoc(doc(db, 'workspaces', workspaceId, 'members', user.uid), {
+    await updateDocLite(docLite(dbLite, 'workspaces', workspaceId, 'members', user.uid), {
       displayName: sanitizeDisplayName(user),
       activeTab,
-      lastSeenAt: serverTimestamp(),
+      lastSeenAt: serverTimestampLite(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -898,10 +934,11 @@ export async function updateMemberRole(
   role: WorkspaceRole
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/members/${memberUid}`;
+  assertWriteAllowed(OperationType.UPDATE, path);
   try {
-    await updateDoc(doc(db, 'workspaces', workspaceId, 'members', memberUid), {
+    await updateDocLite(docLite(dbLite, 'workspaces', workspaceId, 'members', memberUid), {
       role,
-      lastSeenAt: serverTimestamp(),
+      lastSeenAt: serverTimestampLite(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -913,8 +950,9 @@ export async function removeWorkspaceMember(
   memberUid: string
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/members/${memberUid}`;
+  assertWriteAllowed(OperationType.DELETE, path);
   try {
-    await deleteDoc(doc(db, 'workspaces', workspaceId, 'members', memberUid));
+    await deleteDocLite(docLite(dbLite, 'workspaces', workspaceId, 'members', memberUid));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

@@ -146,7 +146,7 @@ service cloud.firestore {
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && data.role in ['leader', 'pic']
         && isValidJoinCode(data.joinCodeUsed)
-        && data.activeTab in ['tickets', 'chart', 'resp', 'tpl', 'phone', 'guide']
+        && data.activeTab in ['tickets', 'chart', 'resp', 'tpl', 'phone', 'guide', 'updates']
         && data.joinedAt is timestamp
         && data.lastSeenAt is timestamp;
     }

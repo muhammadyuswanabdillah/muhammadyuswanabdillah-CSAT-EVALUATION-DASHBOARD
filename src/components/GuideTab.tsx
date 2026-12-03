@@ -8,7 +8,8 @@ import {
   Phone,
   Download,
   ShieldCheck,
-  Image as ImageIcon,
+  SlidersHorizontal,
+  Users,
 } from 'lucide-react';
 
 const GUIDE_SECTIONS = [
@@ -18,17 +19,25 @@ const GUIDE_SECTIONS = [
     icon: BookOpen,
     items: [
       <>
-        Upload file CSAT (Excel/CSV) lewat <strong>Upload Excel</strong>. Kolom{' '}
-        <strong>Ticket No</strong> wajib ada.
+        Upload file CSAT (Excel/CSV) lewat <strong>Upload Excel</strong> (kolom{' '}
+        <strong>Ticket No</strong> wajib ada), atau masuk ke <strong>Tim Cloud</strong> agar
+        dataset tim otomatis tersinkron ke perangkat Anda.
       </>,
-      <>Cek nama dan nomor penerima pada menu Nama &amp; Nomor Penerima.</>,
       <>
-        Klik <strong>Kirim WA</strong>, lalu tekan kirim di WhatsApp.
+        Periksa dan rapikan nama serta nomor penerima pada menu <strong>Nama &amp; Nomor</strong>.
       </>,
-      <>Ubah status dan isi catatan sesuai perkembangan tindak lanjut.</>,
       <>
-        Muat respons form dari Google Sheet atau file lokal, lalu <strong>Export Excel</strong> untuk
-        laporan.
+        Hubungi distributor melalui tombol <strong>Call</strong>, kirim pesan awal lewat{' '}
+        <strong>Kirim WA</strong> atau <strong>Follow-up Email</strong>, lalu kirim pengingat via{' '}
+        <strong>Reminder WA</strong> bila dibutuhkan.
+      </>,
+      <>
+        Perbarui status tindak lanjut, isi catatan, dan pantau <strong>Riwayat Aktivitas</strong>{' '}
+        serta batas waktu <strong>SLA</strong>.
+      </>,
+      <>
+        Muat respons Google Form (atau cek notifikasi popup saat respons baru masuk), lalu klik{' '}
+        <strong>Export Excel</strong> untuk menyusun laporan.
       </>,
     ],
   },
@@ -38,54 +47,45 @@ const GUIDE_SECTIONS = [
     icon: MessageSquare,
     items: [
       <>
-        Gunakan pencarian serta filter rating dan status berbasis daftar centang: pilih satu atau
-        beberapa rating sekaligus. Tombol <strong>Rating ≤ 2</strong> memilih rating 1 dan 2,{' '}
-        <strong>Hapus pilihan</strong> kembali ke semua rating. Filter status menyediakan opsi
-        tambahan <strong>Perlu follow-up</strong> dan <strong>Nomor bermasalah</strong>. Tombol
-        Kirim WA dinonaktifkan untuk nomor tidak valid, dan nomor yang dipakai banyak tiket diberi
-        keterangan.
+        Gunakan pencarian, <strong>Preset cepat</strong> (<em>Prioritas Rating ≤ 2</em>,{' '}
+        <em>Siap Follow-up</em>, <em>Perlu Cek Nomor</em>, <em>Lewat SLA</em>), filter multi-rating,
+        filter status, filter <strong>Agent L1</strong>, serta rentang tanggal tiket.
       </>,
       <>
-        <strong>Kirim berurutan</strong> membuka pratinjau tiket berstatus Belum satu per satu
-        sesuai filter dan urutan tabel. Pakai <strong>Lewati</strong> untuk melompati.
+        <strong>Aksi Massal</strong>: centang beberapa tiket sekaligus untuk mengubah status secara
+        serentak, menambah/menimpa catatan massal, atau memasukkannya ke antrean{' '}
+        <strong>Kirim berurutan</strong>.
       </>,
       <>
-        <strong>Mode Presentasi</strong> menampilkan ringkasan layar penuh tanpa nama dan nomor
-        requestor. Tekan <kbd className="rounded border border-[var(--border)] px-1 text-[11px]">Esc</kbd> untuk keluar. Bila periode dipilih di tab Grafik, ringkasan mengikuti periode itu.
+        <strong>Tombol Call</strong>: terletak tepat di atas tombol <strong>Kirim WA</strong> /{' '}
+        <strong>Follow-up WA</strong> untuk menghubungi nomor distributor langsung lewat dialer
+        telepon (<code>tel:</code>) dan otomatis mencatat jejak panggilan ke riwayat tiket.
       </>,
       <>
-        <strong>Lihat/Edit</strong> memungkinkan perubahan teks satu pesan atau nomornya sebelum
-        dikirim.
+        <strong>Kirim WA, Follow-up WA &amp; Reminder WA</strong>: gunakan <strong>Kirim WA</strong>{' '}
+        untuk pesan awal, <strong>Follow-up WA</strong> saat melewati batas hari follow-up, dan{' '}
+        <strong>Reminder WA</strong> (tepat di bawah tombol Kirim WA) untuk mengirim pesan pengingat
+        evaluasi. Nomor tidak valid menonaktifkan tombol WA.
       </>,
       <>
-        Status: <strong>Belum</strong>, <strong>Dikirim</strong>, <strong>Dibalas</strong>,{' '}
-        <strong>Selesai</strong>. Status otomatis menjadi Dikirim saat WhatsApp atau Email dibuka,
-        jadi kembalikan ke Belum bila pesan batal dikirim.
-      </>,
-      <>Catatan tersimpan otomatis secara langsung saat diketik.</>,
-      <>
-        <strong>Follow-up Email</strong> aktif hanya bila nomor WA bermasalah (kosong atau tidak
-        valid) dan kolom email requestor terisi. Status otomatis menjadi Dikirim dan tercatat{' '}
-        <em>via Email</em>. Pesan panjang dipotong untuk URL mailto dan versi lengkapnya disalin ke
-        clipboard.
+        <strong>Follow-up Email</strong> aktif saat nomor WA bermasalah (kosong/tidak valid) dan
+        email requestor tersedia. Status otomatis menjadi Dikirim dan tercatat{' '}
+        <em>via Email</em>.
       </>,
       <>
-        <strong>Urutkan</strong>: klik judul kolom Ticket, DT, Requestor, Agent, CSAT, atau Status
-        untuk mengurutkan (naik, turun, kembali ke urutan file). Tiket tanpa rating selalu di
-        bawah.
+        <strong>Lihat/Edit &amp; Kirim berurutan</strong>: pratinjau dan ubah teks pesan atau nomor
+        satu tiket sebelum dikirim, atau jalankan antrean kirim satu per satu sesuai filter aktif.
       </>,
       <>
-        <strong>Halaman</strong>: pilih jumlah baris per halaman (10, 20, 30, 40, 50, atau 100);
-        pilihan tersimpan di browser.
+        <strong>Riwayat Aktivitas &amp; SLA</strong>: buka ikon riwayat pada setiap baris tiket
+        untuk melihat log panggilan telepon, kirim WA/Reminder/Email, perubahan status/catatan
+        beserta nama pelaku, serta evaluasi batas jam <strong>SLA prioritas</strong> rating ≤ 2.
       </>,
       <>
-        <strong>Follow-up</strong>: tiket berstatus Dikirim yang belum dibalas lebih dari batas hari
-        diberi penanda peringatan, dihitung di kartu <strong>Perlu follow-up</strong>, dan dapat
-        difilter.
-      </>,
-      <>
-        <strong>Reset status</strong> mengembalikan semua status ke Belum sementara catatan tetap
-        dipertahankan.
+        <strong>Urutkan, Halaman &amp; Mode Presentasi</strong>: klik judul kolom untuk mengurutkan,
+        atur jumlah baris (10–100), dan gunakan <strong>Mode Presentasi</strong> (tekan{' '}
+        <kbd className="rounded border border-[var(--border)] px-1 text-[11px]">Esc</kbd> untuk
+        keluar) untuk tampilan ringkasan layar penuh tanpa data kontak pribadi.
       </>,
     ],
   },
@@ -94,16 +94,23 @@ const GUIDE_SECTIONS = [
     title: 'Grafik CSAT',
     icon: BarChart3,
     items: [
-      <>Menampilkan sebaran rating, perbandingan agent L1, tren mingguan, tiket per agent, dan per tanggal.</>,
       <>
-        Pilih <strong>periode</strong> (cepat atau rentang kustom) untuk memfilter semua grafik;
-        perbandingan otomatis dihitung terhadap periode sebelumnya yang durasinya sama. Preset
-        dihitung dari tanggal tiket terbaru di file.
+        Menampilkan sebaran rating, perbandingan Agent L1, tren mingguan, distribusi tiket per
+        agent, dan per tanggal.
       </>,
       <>
-        <strong>Laporan cetak / PDF</strong> membuka laporan terstruktur (ringkasan, sebaran, dan
-        daftar tiket rating ≤ 2) untuk disimpan sebagai PDF. <strong>Salin ringkasan</strong>{' '}
-        menyalin teks laporan siap tempel ke WA atau email.
+        <strong>Progres Penyelesaian &amp; SLA Agent L1</strong>: merangkum jumlah tiket ditangani,
+        progres tindak lanjut selesai, serta tiket yang melewati batas SLA per agent.
+      </>,
+      <>
+        <strong>Analisis Topik Keluhan &amp; Alasan Rating Rendah</strong>: mengelompokkan topik
+        keluhan terbanyak, grafik tahap bermasalah dari respons form, serta sorotan keluhan dan
+        permintaan ganti agent.
+      </>,
+      <>
+        Pilih <strong>periode</strong> cepat atau rentang tanggal kustom untuk memfilter seluruh
+        grafik dengan perbandingan otomatis terhadap periode sebelumnya, lalu cetak via{' '}
+        <strong>Laporan cetak / PDF</strong> atau <strong>Salin ringkasan</strong>.
       </>,
     ],
   },
@@ -113,40 +120,49 @@ const GUIDE_SECTIONS = [
     icon: FileSpreadsheet,
     items: [
       <>
-        Klik <strong>Muat dari Google Sheet</strong>, atau upload file CSV/Excel respons secara
-        langsung.
+        Klik <strong>Muat dari Google Sheet</strong>, aktifkan sinkronisasi berkala, atau upload file
+        CSV/Excel respons secara langsung.
       </>,
       <>
-        Respons dicocokkan ke tiket berdasarkan kode distributor dan waktu pengisian form. Periksa
-        kembali apabila satu distributor memiliki beberapa tiket berdekatan.
+        <strong>Notifikasi Popup Respons Baru</strong>: setiap ada pengisian Google Form baru yang
+        terdeteksi, popup notifikasi dan penanda angka pada tombol <strong>Respons</strong> akan
+        muncul otomatis agar tim bisa langsung meninjau respons terkait.
       </>,
       <>
-        <strong>Filter tanggal</strong>: pilih periode cepat atau rentang Dari/Sampai. Tabel, kartu
-        ringkasan, dan grafik tahap mengikuti rentang aktif.
+        <strong>Pencocokan Cerdas</strong>: mencocokkan respons ke tiket berdasarkan kode
+        distributor (termasuk kode distributor di dalam deskripsi/resolusi tiket untuk kode tiket
+        internal seperti <code>DMS/2026/...</code>), email requestor, dan kedekatan waktu pengisian.
       </>,
       <>
-        <strong>Export respons</strong> mengunduh respons yang sedang tampil ke Excel lengkap dengan
-        kolom tiket yang cocok.
+        <strong>Filter tanggal &amp; Export</strong>: filter periode respons, lihat grafik tahap
+        bermasalah dan detail tiap jawaban, lalu unduh hasilnya ke Excel lewat{' '}
+        <strong>Export respons</strong>.
       </>,
     ],
   },
   {
     num: '05',
-    title: 'Template WA',
+    title: 'Template WA & Email',
     icon: FileEdit,
     items: [
       <>
-        Edit teks dan klik variabel seperti <strong>{'{nama}'}</strong> atau{' '}
-        <strong>{'{tiket}'}</strong> untuk menyisipkan data secara dinamis pada posisi kursor.
+        Tersedia 6 kelompok template: <strong>Semua Rating (Umum)</strong>,{' '}
+        <strong>Rating 1–2</strong>, <strong>Rating 3</strong>,{' '}
+        <strong>Pengingat Follow-up WA</strong>, <strong>Reminder Follow-up WA</strong>, serta{' '}
+        <strong>Email Follow-up</strong> (subjek dan isi terpisah).
       </>,
       <>
-        Klik <strong>Simpan template</strong>. Gunakan <strong>Kembalikan bawaan</strong> lalu
-        Simpan untuk kembali ke teks standar.
+        Klik tombol variabel seperti <strong>{'{salam}'}</strong>, <strong>{'{nama}'}</strong>,{' '}
+        <strong>{'{tiket}'}</strong>, <strong>{'{dt_code}'}</strong>, atau{' '}
+        <strong>{'{link_form}'}</strong> untuk menyisipkan data secara dinamis pada posisi kursor.
       </>,
       <>
-        Pilih kelompok template <strong>Rating 1–2</strong> atau <strong>Rating 3</strong> bila ingin
-        pesan berbeda per tingkat kepuasan. Bagian yang dikosongkan otomatis memakai template
-        umum.
+        Template <strong>Reminder Follow-up WA</strong> dipakai khusus saat menekan tombol{' '}
+        <strong>Reminder WA</strong> di bawah Kirim WA pada daftar tiket.
+      </>,
+      <>
+        Klik <strong>Simpan template</strong> untuk menyimpan perubahan (otomatis ikut tersinkron ke
+        Tim Cloud jika terhubung), atau gunakan <strong>Kembalikan bawaan</strong>.
       </>,
     ],
   },
@@ -156,12 +172,17 @@ const GUIDE_SECTIONS = [
     icon: Phone,
     items: [
       <>
-        Ubah nama atau nomor telepon penerima (mendukung awalan 0, 62, maupun +62), lalu tekan Enter
-        atau <strong>Simpan</strong> per baris.
+        Ubah nama atau nomor telepon penerima (mendukung awalan <code>0</code>, <code>62</code>,
+        maupun <code>+62</code>), lalu tekan Enter atau klik <strong>Simpan</strong> per baris.
       </>,
       <>
-        Tombol <strong>Data asli</strong> mengembalikan nama dan nomor sesuai isi file sumber. File
-        Excel asli tidak ikut berubah.
+        Perubahan nama dan nomor langsung dipakai oleh tombol <strong>Call</strong>,{' '}
+        <strong>Kirim WA</strong>, dan <strong>Reminder WA</strong>, serta ikut tersinkron saat
+        berkolaborasi di Tim Cloud.
+      </>,
+      <>
+        Tombol <strong>Data asli</strong> mengembalikan nama dan nomor sesuai isi file sumber tanpa
+        mengubah file Excel asli Anda.
       </>,
     ],
   },
@@ -171,57 +192,82 @@ const GUIDE_SECTIONS = [
     icon: Download,
     items: [
       <>
-        <strong>Export Excel</strong> menghasilkan workbook dengan sheet <strong>Ringkasan</strong>{' '}
-        (mengikuti periode grafik aktif) serta sheet <strong>Evaluasi CSAT</strong> berisi semua
-        tiket, status, catatan, nomor penerima, kanal kirim, dan jawaban form yang sedang dimuat.
+        <strong>Export Excel</strong> menghasilkan workbook berisi sheet <strong>Ringkasan</strong>{' '}
+        (mengikuti periode grafik aktif) dan sheet <strong>Evaluasi CSAT</strong> lengkap dengan
+        seluruh tiket, status, catatan, nomor penerima, kanal kirim, serta jawaban form yang cocok.
       </>,
     ],
   },
   {
     num: '08',
-    title: 'Penyimpanan & Keamanan Data',
-    icon: ShieldCheck,
+    title: 'Kolaborasi Tim Cloud & Google Drive',
+    icon: Users,
     items: [
       <>
-        Data upload, status, catatan, template, nama, dan nomor tersimpan secara lokal{' '}
-        <strong>di browser ini saja</strong>. Menghapus data situs akan menghilangkannya, jadi
-        lakukan export dan cadangkan secara berkala.
+        <strong>Tim Cloud Real-time</strong>: klik tombol <strong>Tim Cloud</strong>, masuk dengan
+        akun Google, lalu buat tim baru atau gabung memakai <strong>ID Tim</strong> dan{' '}
+        <strong>Kode Gabung</strong>. Status tindak lanjut, catatan, riwayat aktivitas, template,
+        koreksi nomor, dan dataset tersinkron otomatis antar PIC &amp; Leader.
       </>,
       <>
-        <strong>Data bawaan</strong> menghapus data upload dari penyimpanan browser dan kembali ke
-        dataset contoh.
+        <strong>Peran Tim</strong>: <strong>Leader</strong> dapat mengelola identitas tim, kode
+        gabung, peran anggota, serta mendorong dataset Excel ke cloud; <strong>PIC</strong> dapat
+        memperbarui status, catatan, dan riwayat tindak lanjut secara bersama.
       </>,
       <>
-        <strong>Penyimpanan</strong> menampilkan perkiraan pemakaian browser serta tombol pembersihan
-        banner tambahan bila kapasitas mulai penuh.
+        <strong>Penanganan Kuota Harian Cloud</strong>: apabila kuota tulis harian cloud habis,
+        aplikasi otomatis menunda penulisan cloud hingga reset pukul <strong>15.00 WIB</strong>{' '}
+        sambil tetap menyimpan perubahan di browser. Anda dapat menekan{' '}
+        <strong>Coba Aktifkan Lagi</strong> pada modal Tim Cloud setelah kuota direset.
       </>,
       <>
-        File kerja dan hasil export berisi data pribadi pelanggan. Bagikan hanya kepada pihak yang
-        berwenang dan hindari penggunaan di komputer publik.
-      </>,
-      <>
-        <strong>Cadangkan</strong> mengunduh seluruh konfigurasi, status, catatan, data upload,
-        template, dan banner ke satu file JSON. <strong>Pulihkan</strong> mengganti isi browser
-        dengan file cadangan tersebut.
+        <strong>Sync Drive</strong>: opsi cadangan untuk menyimpan dan memuat file snapshot kerja
+        secara manual melalui Google Drive pribadi.
       </>,
     ],
   },
   {
     num: '09',
-    title: 'Banner Slide Show',
-    icon: ImageIcon,
+    title: 'Tampilan, Layout & Banner Slide Show',
+    icon: SlidersHorizontal,
     items: [
       <>
+        Menu <strong>Tampilan</strong> menyediakan pilihan mode <strong>Otomatis</strong>,{' '}
+        <strong>Terang</strong>, atau <strong>Gelap</strong>, 5 pilihan <strong>Aksen Warna</strong>,
+        serta 3 mode layout: <strong>Sidebar Klasik</strong>, <strong>Top Nav</strong> (2 baris
+        penuh tanpa scroll horizontal), dan <strong>Mode Fokus</strong>.
+      </>,
+      <>
         <strong>Tambah banner</strong> menambahkan gambar (maksimal 5 banner tambahan) dengan rasio
-        terbaik 8:3 (misalnya 1600 × 600 px).
+        terbaik 8:3 (misalnya 1600 × 600 px) yang otomatis dikompresi agar hemat penyimpanan.
       </>,
       <>
-        Banner berganti otomatis setiap 5 detik dan berhenti saat disorot kursor atau tombol Jeda
-        ditekan. Gambar otomatis dikompresi agar hemat penyimpanan.
+        Banner berganti otomatis setiap 5 detik, berhenti saat disorot atau tombol Jeda ditekan, dan
+        dapat dihapus kapan saja tanpa menghapus banner utama.
+      </>,
+    ],
+  },
+  {
+    num: '10',
+    title: 'Log Update, Cadangan & Keamanan Data',
+    icon: ShieldCheck,
+    items: [
+      <>
+        Menu <strong>Log Update</strong> mencatat setiap tanggal rilis beserta rincian fitur baru,
+        peningkatan, dan perbaikan yang ditambahkan pada dashboard.
       </>,
       <>
-        Tombol <strong>Hapus</strong> menghapus banner tambahan yang sedang tampil, sedangkan banner
-        utama tetap dipertahankan.
+        <strong>Cadangkan / Pulihkan</strong> mengunduh atau mengembalikan seluruh konfigurasi,
+        status, catatan, data upload, template, dan banner dalam satu file JSON lokal; gunakan{' '}
+        <strong>Data bawaan</strong> untuk kembali ke dataset contoh.
+      </>,
+      <>
+        <strong>Penyimpanan</strong> menampilkan perkiraan pemakaian penyimpanan browser beserta
+        tombol pembersihan banner tambahan bila kapasitas mulai penuh.
+      </>,
+      <>
+        File kerja dan hasil export memuat data kontak pelanggan. Bagikan hanya kepada pihak yang
+        berwenang dan hindari penggunaan di perangkat publik.
       </>,
     ],
   },
@@ -230,12 +276,17 @@ const GUIDE_SECTIONS = [
 export const GuideTab: React.FC = () => {
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
-        <h2 className="text-base font-bold text-[var(--text)]">Panduan Penggunaan Dashboard</h2>
-        <p className="mt-1 text-sm text-[var(--muted)]">
-          Dokumentasi ringkas alur kerja operasional evaluasi CSAT L1 DMS, pengelolaan tindak lanjut
-          pelanggan, serta keamanan data lokal browser.
-        </p>
+      <div className="flex flex-col gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-base font-bold text-[var(--text)]">Panduan Penggunaan Dashboard</h2>
+          <p className="mt-1 text-sm text-[var(--muted)]">
+            Dokumentasi lengkap alur kerja operasional evaluasi CSAT L1 DMS, kolaborasi tim cloud,
+            tindak lanjut pelanggan, serta keamanan data.
+          </p>
+        </div>
+        <span className="inline-flex shrink-0 items-center self-start rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 font-mono-num text-xs font-semibold text-[var(--muted)] sm:self-center">
+          {GUIDE_SECTIONS.length} Bagian Panduan
+        </span>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
