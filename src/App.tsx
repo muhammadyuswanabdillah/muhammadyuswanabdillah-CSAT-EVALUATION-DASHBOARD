@@ -3994,6 +3994,13 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+                <span
+                  aria-label="Hari, tanggal, dan waktu"
+                  className="hidden items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 font-mono-num text-[11px] font-medium text-[var(--muted)] whitespace-nowrap xl:inline-flex"
+                >
+                  <Clock className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                  <span>{clockText}</span>
+                </span>
               </div>
 
               {/* Right Actions & Popovers */}
@@ -4074,11 +4081,11 @@ export default function App() {
 
             {/* Row 2: Dedicated Horizontal Navigation Tabs + Slim Dataset Info */}
             <div className="border-t border-[var(--border)] bg-[var(--surface-subtle)]/80 px-4 sm:px-6">
-              <div className="mx-auto flex max-w-[1540px] items-center justify-between gap-4">
-                {/* Desktop Tabs (no horizontal scrollbar, full visibility) */}
+              <div className="mx-auto flex max-w-[1540px] items-center justify-between gap-3">
+                {/* Desktop Tabs (single horizontal line, no scrollbar) */}
                 <nav
                   aria-label="Menu utama"
-                  className="hidden lg:flex items-center gap-1 py-1.5 flex-wrap"
+                  className="hidden lg:flex items-center gap-0.5 xl:gap-1 py-1.5 min-w-0 flex-nowrap"
                 >
                   {TAB_META.map((item) => {
                     const Icon = item.icon;
@@ -4088,7 +4095,7 @@ export default function App() {
                         key={item.key}
                         type="button"
                         onClick={() => selectTab(item.key)}
-                        className={`relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        className={`relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 xl:px-2.5 text-[11.5px] xl:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                           isActive
                             ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]/25'
                             : 'text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]'
@@ -4124,22 +4131,18 @@ export default function App() {
                 </div>
 
                 {/* Right Dataset Status & Quick Upload */}
-                <div className="flex items-center gap-3 py-1.5 shrink-0 text-xs">
+                <div className="flex items-center gap-2.5 py-1.5 shrink-0 text-xs">
                   <span
                     title={`Sumber data: ${sourceName} · ${rows.length} baris`}
                     className="hidden items-center gap-1.5 font-mono-num text-[11px] text-[var(--muted)] lg:inline-flex"
                   >
-                    <span className="hidden max-w-[200px] truncate xl:inline 2xl:max-w-[280px]">
+                    <span className="hidden max-w-[140px] truncate xl:inline 2xl:max-w-[200px]">
                       {sourceName}
                     </span>
                     <span className="hidden xl:inline" aria-hidden="true">
                       ·
                     </span>
                     <span>{rows.length} baris</span>
-                  </span>
-                  <span className="hidden items-center gap-1.5 font-mono-num text-[11px] text-[var(--muted)] 2xl:inline-flex">
-                    <Clock className="h-3 w-3 text-[var(--accent)]" />
-                    {clockText}
                   </span>
                   <button
                     type="button"

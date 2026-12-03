@@ -39,6 +39,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
         details: [
           'Tersedia pencarian kata kunci dan filter kategori (Fitur Baru, Peningkatan, Perbaikan) pada Log Update.',
           'Panduan kini mencakup seluruh fitur terbaru termasuk tombol Call, Reminder WA, Tim Cloud, notifikasi popup respons, aksi massal, dan pelacakan SLA.',
+          'Menata ulang baris navigasi Top Nav dengan memindahkan penunjuk waktu ke baris atas sehingga seluruh 7 tab menu termasuk Log Update tetap sejajar satu baris rapi.',
         ],
       },
       {
