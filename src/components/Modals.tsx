@@ -18,6 +18,7 @@ import {
   BellRing,
   ArrowRight,
   Check,
+  PhoneCall,
 } from 'lucide-react';
 import { STORE_LABELS } from '../data/defaults';
 import type {
@@ -55,7 +56,7 @@ import { RatingDistribution } from './RatingDistribution';
 interface PreviewQueueModalProps {
   row: TicketRow | null;
   queueInfo: { pos: number; total: number } | null;
-  mode?: 'initial' | 'followup';
+  mode?: 'initial' | 'followup' | 'reminder';
   initialText: string;
   initialPhone: string;
   onClose: () => void;
@@ -116,8 +117,8 @@ export const PreviewQueueModal: React.FC<PreviewQueueModalProps> = ({
           <div>
             <h2 className="text-base font-bold text-[var(--accent)]">
               {queueInfo
-                ? `${mode === 'followup' ? 'Antrian Follow-up' : 'Antrian'} ${queueInfo.pos + 1} dari ${queueInfo.total} • Ka ${nameOf(row, {})}`
-                : `${mode === 'followup' ? 'Follow-up WA untuk' : 'Pesan untuk'} Ka ${nameOf(row, {})}`}
+                ? `${mode === 'reminder' ? 'Antrian Reminder' : mode === 'followup' ? 'Antrian Follow-up' : 'Antrian'} ${queueInfo.pos + 1} dari ${queueInfo.total} • Ka ${nameOf(row, {})}`
+                : `${mode === 'reminder' ? 'Reminder WA untuk' : mode === 'followup' ? 'Follow-up WA untuk' : 'Pesan untuk'} Ka ${nameOf(row, {})}`}
             </h2>
             <p className="mt-0.5 font-mono-num text-xs text-[var(--muted)]">
               {row['Ticket No']} · {row['Client Name']}
@@ -210,13 +211,17 @@ export const PreviewQueueModal: React.FC<PreviewQueueModalProps> = ({
             disabled={!isPhoneValid}
             onClick={() => onSendWA(text, phone)}
             className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-              mode === 'followup'
+              mode === 'followup' || mode === 'reminder'
                 ? 'bg-[var(--warning)] text-white hover:opacity-90'
                 : 'bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]'
             }`}
           >
             <Send className="h-3.5 w-3.5" />
-            {mode === 'followup' ? 'Kirim Follow-up WA' : 'Kirim WA'}
+            {mode === 'reminder'
+              ? 'Kirim Reminder WA'
+              : mode === 'followup'
+                ? 'Kirim Follow-up WA'
+                : 'Kirim WA'}
           </button>
         </div>
       </div>
@@ -612,6 +617,11 @@ const ACTIVITY_META: Record<
     Icon: React.ComponentType<{ className?: string }>;
   }
 > = {
+  phone_call: {
+    label: 'Panggilan Telepon',
+    badgeClass: 'bg-[var(--accent-soft)] text-[var(--accent)]',
+    Icon: PhoneCall,
+  },
   wa_sent: {
     label: 'WA Terkirim',
     badgeClass: 'bg-[var(--success-soft)] text-[var(--success)]',
@@ -621,6 +631,11 @@ const ACTIVITY_META: Record<
     label: 'Follow-up WA',
     badgeClass: 'bg-[var(--warning-soft)] text-[var(--warning)]',
     Icon: Clock,
+  },
+  wa_reminder: {
+    label: 'Reminder WA',
+    badgeClass: 'bg-[var(--warning-soft)] text-[var(--warning)]',
+    Icon: BellRing,
   },
   email_sent: {
     label: 'Email Terkirim',

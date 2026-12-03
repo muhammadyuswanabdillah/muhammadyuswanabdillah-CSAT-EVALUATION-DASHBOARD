@@ -19,6 +19,7 @@ import {
   DEFAULT_EMAIL_BODY,
   DEFAULT_EMAIL_SUBJECT,
   DEFAULT_FOLLOWUP_TEMPLATE,
+  DEFAULT_REMINDER_TEMPLATE,
   DEFAULT_SOURCE,
   DEFAULT_TEMPLATE,
   RESP_DEFAULT_URL,
@@ -142,7 +143,11 @@ export async function ensureUserProfile(
       return initialWs;
     }
 
-    const data = snap.data() as { activeWorkspaceId?: string };
+    const data = snap.data() as {
+      email?: string;
+      displayName?: string;
+      activeWorkspaceId?: string;
+    };
     const nextWs =
       activeWorkspaceId !== undefined
         ? activeWorkspaceId && WORKSPACE_ID_REGEX.test(activeWorkspaceId)
@@ -151,6 +156,11 @@ export async function ensureUserProfile(
         : typeof data.activeWorkspaceId === 'string'
           ? data.activeWorkspaceId
           : '';
+
+    const prevWs = typeof data.activeWorkspaceId === 'string' ? data.activeWorkspaceId : '';
+    if (data.email === email && data.displayName === displayName && prevWs === nextWs) {
+      return nextWs;
+    }
 
     await updateDoc(ref, {
       email,
@@ -209,6 +219,7 @@ export interface CreateWorkspaceInput {
   tplLow: string;
   tplMid: string;
   tplFollowup: string;
+  tplReminder?: string;
   tplEmailSubject: string;
   tplEmailBody: string;
   respUrl: string;
@@ -264,6 +275,7 @@ export async function createTeamWorkspace(input: CreateWorkspaceInput): Promise<
     tplLow: clampStr(input.tplLow, 10000, ''),
     tplMid: clampStr(input.tplMid, 10000, ''),
     tplFollowup: clampStr(input.tplFollowup || DEFAULT_FOLLOWUP_TEMPLATE, 10000),
+    tplReminder: clampStr(input.tplReminder || DEFAULT_REMINDER_TEMPLATE, 10000),
     tplEmailSubject: clampStr(input.tplEmailSubject || DEFAULT_EMAIL_SUBJECT, 500),
     tplEmailBody: clampStr(input.tplEmailBody || DEFAULT_EMAIL_BODY, 10000),
     respUrl: clampStr(input.respUrl || RESP_DEFAULT_URL, 1000),
@@ -464,6 +476,7 @@ function parseWorkspaceDoc(id: string, data: Record<string, unknown>): TeamWorks
     tplLow: String(data.tplLow || ''),
     tplMid: String(data.tplMid || ''),
     tplFollowup: String(data.tplFollowup || DEFAULT_FOLLOWUP_TEMPLATE),
+    tplReminder: String(data.tplReminder || DEFAULT_REMINDER_TEMPLATE),
     tplEmailSubject: String(data.tplEmailSubject || DEFAULT_EMAIL_SUBJECT),
     tplEmailBody: String(data.tplEmailBody || DEFAULT_EMAIL_BODY),
     respUrl: String(data.respUrl || RESP_DEFAULT_URL),
@@ -810,6 +823,7 @@ export async function syncWorkspaceSettings(
     tplLow: string;
     tplMid: string;
     tplFollowup: string;
+    tplReminder: string;
     tplEmailSubject: string;
     tplEmailBody: string;
     respUrl: string;
@@ -844,6 +858,7 @@ export async function syncWorkspaceSettings(
   if (patch.tplLow !== undefined) payload.tplLow = clampStr(patch.tplLow, 10000, '');
   if (patch.tplMid !== undefined) payload.tplMid = clampStr(patch.tplMid, 10000, '');
   if (patch.tplFollowup !== undefined) payload.tplFollowup = clampStr(patch.tplFollowup, 10000, '');
+  if (patch.tplReminder !== undefined) payload.tplReminder = clampStr(patch.tplReminder, 10000, '');
   if (patch.tplEmailSubject !== undefined) {
     payload.tplEmailSubject = clampStr(patch.tplEmailSubject, 500, '');
   }

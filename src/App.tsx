@@ -38,6 +38,7 @@ import {
   DEFAULT_EMAIL_BODY,
   DEFAULT_EMAIL_SUBJECT,
   DEFAULT_FOLLOWUP_TEMPLATE,
+  DEFAULT_REMINDER_TEMPLATE,
   DEFAULT_SOURCE,
   DEFAULT_TEMPLATE,
   GROUP_LABELS,
@@ -76,6 +77,7 @@ import {
   buildEmailParts,
   buildFollowupMessage,
   buildMessage,
+  buildReminderMessage,
   canEmail,
   describeActiveTicketFilters,
   detectCols,
@@ -284,6 +286,13 @@ export default function App() {
       return localStorage.getItem(STORAGE_KEYS.TPL_FU) || DEFAULT_FOLLOWUP_TEMPLATE;
     } catch {
       return DEFAULT_FOLLOWUP_TEMPLATE;
+    }
+  });
+  const [tplReminder, setTplReminder] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.TPL_REMINDER) || DEFAULT_REMINDER_TEMPLATE;
+    } catch {
+      return DEFAULT_REMINDER_TEMPLATE;
     }
   });
   const [tplEmail, setTplEmail] = useState<EmailTemplateSettings>(() => {
@@ -532,11 +541,11 @@ export default function App() {
 
   // Modals & Toasts
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
-  const [previewMode, setPreviewMode] = useState<'initial' | 'followup'>('initial');
+  const [previewMode, setPreviewMode] = useState<'initial' | 'followup' | 'reminder'>('initial');
   const [queue, setQueue] = useState<{
     list: number[];
     pos: number;
-    mode: 'initial' | 'followup';
+    mode: 'initial' | 'followup' | 'reminder';
   } | null>(null);
   const [detailResp, setDetailResp] = useState<FormResponse | null>(null);
   const [historyRow, setHistoryRow] = useState<TicketRow | null>(null);
@@ -572,9 +581,15 @@ export default function App() {
   const [activeWorkspaceMeta, setActiveWorkspaceMeta] = useState<TeamWorkspaceMeta | null>(null);
   const [workspaceMembers, setWorkspaceMembers] = useState<WorkspaceMemberPresence[]>([]);
   const [workspaceBookmarks, setWorkspaceBookmarks] = useState<UserWorkspaceBookmark[]>([]);
+  const [cloudQuotaPaused, setCloudQuotaPaused] = useState(false);
   const loadedDatasetVersionRef = useRef<number>(-1);
   const remoteNotifyCooldownRef = useRef<number>(0);
   const noteSyncTimersRef = useRef<Record<string, number>>({});
+  const lastPresenceWriteRef = useRef<{ wsId: string; tab: TabKey; at: number }>({
+    wsId: '',
+    tab: 'tickets',
+    at: 0,
+  });
 
   // Real-time WIB clock
   const [clockText, setClockText] = useState('');
@@ -753,6 +768,8 @@ export default function App() {
       }
       setCloudUser(user);
       setCloudError(null);
+      setCloudQuotaPaused(false);
+      lastPresenceWriteRef.current = { wsId: '', tab: 'tickets', at: 0 };
       if (!user) {
         setWorkspaceBookmarks([]);
         setActiveWorkspaceId(null);
@@ -843,6 +860,9 @@ export default function App() {
         );
         if (meta.tplFollowup) {
           setTplFollowup((prev) => (prev !== meta.tplFollowup ? meta.tplFollowup : prev));
+        }
+        if (meta.tplReminder) {
+          setTplReminder((prev) => (prev !== meta.tplReminder ? meta.tplReminder! : prev));
         }
         setTplEmail((prev) =>
           prev.subject !== meta.tplEmailSubject || prev.body !== meta.tplEmailBody
@@ -961,28 +981,64 @@ export default function App() {
     };
   }, [cloudUser, activeWorkspaceId, notify]);
 
-  useEffect(() => {
-    if (!cloudUser || !activeWorkspaceId || !activeWorkspaceMeta) return;
-    const isMember = workspaceMembers.some((m) => m.uid === cloudUser.uid);
-    if (!isMember) return;
+  const isCloudMember = Boolean(
+    cloudUser && workspaceMembers.some((m) => m.uid === cloudUser.uid)
+  );
+  const isWorkspaceMetaReady = Boolean(
+    activeWorkspaceMeta && activeWorkspaceMeta.id === activeWorkspaceId
+  );
 
-    updateMemberPresence(activeWorkspaceId, cloudUser, activeTab).catch(() => {});
+  useEffect(() => {
+    if (
+      !cloudUser ||
+      !activeWorkspaceId ||
+      !isCloudMember ||
+      !isWorkspaceMetaReady ||
+      cloudQuotaPaused
+    ) {
+      return;
+    }
+
+    const pushPresence = (fromTabChange: boolean) => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const now = Date.now();
+      const prev = lastPresenceWriteRef.current;
+      const sameWs = prev.wsId === activeWorkspaceId;
+      const sameTab = prev.tab === activeTab;
+      if (sameWs && sameTab && now - prev.at < 110_000) return;
+      if (fromTabChange && sameWs && !sameTab && now - prev.at < 15_000) return;
+
+      lastPresenceWriteRef.current = { wsId: activeWorkspaceId, tab: activeTab, at: now };
+      updateMemberPresence(activeWorkspaceId, cloudUser, activeTab).catch((err) => {
+        const raw = err instanceof Error ? err.message : String(err);
+        if (/resource-exhausted|Quota exceeded|Quota limit exceeded/i.test(raw)) {
+          setCloudQuotaPaused(true);
+          setCloudError(formatCloudError(err));
+        }
+      });
+    };
+
+    pushPresence(true);
     const timer = window.setInterval(() => {
-      updateMemberPresence(activeWorkspaceId, cloudUser, activeTab).catch(() => {});
-    }, 45000);
+      pushPresence(false);
+    }, 120_000);
     return () => window.clearInterval(timer);
-  }, [cloudUser, activeWorkspaceId, activeWorkspaceMeta, activeTab, workspaceMembers]);
+  }, [cloudUser, activeWorkspaceId, isCloudMember, isWorkspaceMetaReady, activeTab, cloudQuotaPaused]);
 
   const pushTicketsToCloud = useCallback(
     (items: TicketSyncInput[]) => {
-      if (!cloudUser || !activeWorkspaceId || !items.length) return;
+      if (!cloudUser || !activeWorkspaceId || !items.length || cloudQuotaPaused) return;
       syncTicketStatesBatch(activeWorkspaceId, cloudUser, items).catch((err) => {
+        const raw = err instanceof Error ? err.message : String(err);
+        if (/resource-exhausted|Quota exceeded|Quota limit exceeded/i.test(raw)) {
+          setCloudQuotaPaused(true);
+        }
         const msg = formatCloudError(err);
         setCloudError(msg);
         notify(`Gagal sinkron ke Cloud: ${msg}`, 'error');
       });
     },
-    [cloudUser, activeWorkspaceId, notify]
+    [cloudUser, activeWorkspaceId, cloudQuotaPaused, notify]
   );
 
   const handleCloudSignIn = async () => {
@@ -1040,6 +1096,7 @@ export default function App() {
         tplLow: tplR.low,
         tplMid: tplR.mid,
         tplFollowup,
+        tplReminder,
         tplEmailSubject: tplEmail.subject,
         tplEmailBody: tplEmail.body,
         respUrl,
@@ -1194,6 +1251,7 @@ export default function App() {
         tplLow: tplR.low,
         tplMid: tplR.mid,
         tplFollowup,
+        tplReminder,
         tplEmailSubject: tplEmail.subject,
         tplEmailBody: tplEmail.body,
         respUrl,
@@ -1527,6 +1585,7 @@ export default function App() {
               template,
               tplR,
               tplFollowup,
+              tplReminder,
               tplEmail,
               theme,
               respUrl,
@@ -1549,6 +1608,7 @@ export default function App() {
       template,
       tplR,
       tplFollowup,
+      tplReminder,
       tplEmail,
       theme,
       respUrl,
@@ -1572,6 +1632,7 @@ export default function App() {
         template,
         tplR,
         tplFollowup,
+        tplReminder,
         tplEmail,
         target,
         respUrl,
@@ -1590,6 +1651,7 @@ export default function App() {
       template,
       tplR,
       tplFollowup,
+      tplReminder,
       tplEmail,
       target,
       respUrl,
@@ -1786,6 +1848,9 @@ export default function App() {
             if (typeof w.tplFollowup === 'string' && w.tplFollowup.trim()) {
               setTplFollowup(w.tplFollowup);
             }
+            if (typeof w.tplReminder === 'string' && w.tplReminder.trim()) {
+              setTplReminder(w.tplReminder);
+            }
             if (w.tplEmail && typeof w.tplEmail === 'object') {
               setTplEmail({
                 subject: w.tplEmail.subject || DEFAULT_EMAIL_SUBJECT,
@@ -1816,6 +1881,9 @@ export default function App() {
               localStorage.setItem(STORAGE_KEYS.TPL_R, JSON.stringify(w.tplR || {}));
               if (typeof w.tplFollowup === 'string' && w.tplFollowup.trim()) {
                 localStorage.setItem(STORAGE_KEYS.TPL_FU, w.tplFollowup);
+              }
+              if (typeof w.tplReminder === 'string' && w.tplReminder.trim()) {
+                localStorage.setItem(STORAGE_KEYS.TPL_REMINDER, w.tplReminder);
               }
               if (w.tplEmail && typeof w.tplEmail === 'object') {
                 if (w.tplEmail.subject) {
@@ -2361,7 +2429,7 @@ export default function App() {
     idx: number,
     text: string,
     phoneOverride?: string,
-    mode: 'initial' | 'followup' = 'initial'
+    mode: 'initial' | 'followup' | 'reminder' = 'initial'
   ) => {
     const r = rows[idx];
     if (!r) return;
@@ -2397,10 +2465,16 @@ export default function App() {
     }
 
     const entry = buildActivityEntry(
-      mode === 'followup' ? 'wa_followup' : 'wa_sent',
-      mode === 'followup'
-        ? `Pesan follow-up WhatsApp dikirim ke +${ph}`
-        : `Pesan evaluasi WhatsApp dikirim ke +${ph}`
+      mode === 'reminder'
+        ? 'wa_reminder'
+        : mode === 'followup'
+          ? 'wa_followup'
+          : 'wa_sent',
+      mode === 'reminder'
+        ? `Pesan Reminder Follow-up WhatsApp dikirim ke +${ph}`
+        : mode === 'followup'
+          ? `Pesan follow-up WhatsApp dikirim ke +${ph}`
+          : `Pesan evaluasi WhatsApp dikirim ke +${ph}`
     );
     const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
     appendHistoryBatch([
@@ -2424,6 +2498,45 @@ export default function App() {
                   : normPhone(phoneOverride),
             }
           : {}),
+        history: nextHist,
+      }),
+    ]);
+  };
+
+  const handleCallDistributor = (idx: number) => {
+    const r = rows[idx];
+    if (!r) return;
+    const ph = phoneOf(r, phones);
+    if (!validPhone(ph)) {
+      notify('Nomor telepon distributor belum valid', 'warning');
+      return;
+    }
+
+    const a = document.createElement('a');
+    a.href = `tel:+${ph}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+
+    const k = r['Ticket No'];
+    const reqName = nameOf(r, names);
+    notify(`Memanggil +${ph} (Ka ${reqName})`, 'info');
+
+    const entry = buildActivityEntry(
+      'phone_call',
+      `Panggilan telepon dimulai ke +${ph} (Ka ${reqName})`
+    );
+    const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
+    appendHistoryBatch([
+      {
+        ticketNo: k,
+        type: 'phone_call',
+        detail: entry.detail,
+        entry,
+      },
+    ]);
+    pushTicketsToCloud([
+      buildTicketSyncPayload(k, {
         history: nextHist,
       }),
     ]);
@@ -2503,7 +2616,10 @@ export default function App() {
   };
 
   /* ===== Sequential Queue ===== */
-  const handleStartQueue = (indices: number[], mode: 'initial' | 'followup' = 'initial') => {
+  const handleStartQueue = (
+    indices: number[],
+    mode: 'initial' | 'followup' | 'reminder' = 'initial'
+  ) => {
     if (!indices.length) return;
     setPreviewMode(mode);
     setQueue({ list: indices, pos: 0, mode });
@@ -3067,6 +3183,16 @@ export default function App() {
         notify('Browser tidak bisa menyimpan; berlaku sampai halaman ditutup', 'warning');
       }
       syncTpl({ tplFollowup: text });
+    } else if (group === 'reminder') {
+      setTplReminder(text);
+      try {
+        if (text === DEFAULT_REMINDER_TEMPLATE) localStorage.removeItem(STORAGE_KEYS.TPL_REMINDER);
+        else localStorage.setItem(STORAGE_KEYS.TPL_REMINDER, text);
+        notify('Template Reminder Follow-up WA disimpan', 'success');
+      } catch {
+        notify('Browser tidak bisa menyimpan; berlaku sampai halaman ditutup', 'warning');
+      }
+      syncTpl({ tplReminder: text });
     } else if (group === 'email') {
       const nextEmail: EmailTemplateSettings = {
         subject: emailSubject ?? tplEmail.subject,
@@ -3440,7 +3566,7 @@ export default function App() {
   );
 
   const onlineTeammateCount = workspaceMembers.filter(
-    (m) => m.lastSeenAt && Date.now() - m.lastSeenAt.getTime() < 2 * 60 * 1000
+    (m) => m.lastSeenAt && Date.now() - m.lastSeenAt.getTime() < 4 * 60 * 1000
   ).length;
 
   const renderCloudCollabButton = () => (
@@ -4158,12 +4284,29 @@ export default function App() {
                 onBulkChangeStatus={handleBulkStatusChange}
                 onBulkAddNote={handleBulkAddNote}
                 onOpenHistory={setHistoryRow}
+                onCallDistributor={handleCallDistributor}
                 onSendWA={(i) =>
                   openWA(
                     i,
                     buildMessage(rows[i], template, tplR, names, truncateCase, maxCaseLen),
                     undefined,
                     'initial'
+                  )
+                }
+                onSendReminderWA={(i) =>
+                  openWA(
+                    i,
+                    buildReminderMessage(
+                      rows[i],
+                      tplReminder,
+                      names,
+                      truncateCase,
+                      maxCaseLen,
+                      sent,
+                      statuses
+                    ),
+                    undefined,
+                    'reminder'
                   )
                 }
                 onSendFollowupWA={(i) =>
@@ -4265,6 +4408,7 @@ export default function App() {
                 template={template}
                 tplR={tplR}
                 tplFollowup={tplFollowup}
+                tplReminder={tplReminder}
                 tplEmail={tplEmail}
                 truncateCase={truncateCase}
                 maxCaseLen={maxCaseLen}
@@ -4331,17 +4475,27 @@ export default function App() {
         mode={queue ? queue.mode : previewMode}
         initialText={
           previewRow
-            ? (queue ? queue.mode : previewMode) === 'followup'
-              ? buildFollowupMessage(
+            ? (queue ? queue.mode : previewMode) === 'reminder'
+              ? buildReminderMessage(
                   previewRow,
-                  tplFollowup,
+                  tplReminder,
                   names,
                   truncateCase,
                   maxCaseLen,
                   sent,
                   statuses
                 )
-              : buildMessage(previewRow, template, tplR, names, truncateCase, maxCaseLen)
+              : (queue ? queue.mode : previewMode) === 'followup'
+                ? buildFollowupMessage(
+                    previewRow,
+                    tplFollowup,
+                    names,
+                    truncateCase,
+                    maxCaseLen,
+                    sent,
+                    statuses
+                  )
+                : buildMessage(previewRow, template, tplR, names, truncateCase, maxCaseLen)
             : ''
         }
         initialPhone={previewRow ? phoneOf(previewRow, phones) : ''}
@@ -4351,9 +4505,11 @@ export default function App() {
         }}
         onSavePhone={handleSetPhone}
         onResetTemplate={(r) =>
-          (queue ? queue.mode : previewMode) === 'followup'
-            ? buildFollowupMessage(r, tplFollowup, names, truncateCase, maxCaseLen, sent, statuses)
-            : buildMessage(r, template, tplR, names, truncateCase, maxCaseLen)
+          (queue ? queue.mode : previewMode) === 'reminder'
+            ? buildReminderMessage(r, tplReminder, names, truncateCase, maxCaseLen, sent, statuses)
+            : (queue ? queue.mode : previewMode) === 'followup'
+              ? buildFollowupMessage(r, tplFollowup, names, truncateCase, maxCaseLen, sent, statuses)
+              : buildMessage(r, template, tplR, names, truncateCase, maxCaseLen)
         }
         onSendWA={(txt, ph) => {
           if (previewIdx === null || !previewRow) return;

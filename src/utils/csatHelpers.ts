@@ -2,6 +2,7 @@ import {
   DEFAULT_EMAIL_BODY,
   DEFAULT_EMAIL_SUBJECT,
   DEFAULT_FOLLOWUP_TEMPLATE,
+  DEFAULT_REMINDER_TEMPLATE,
   DEFAULT_TEMPLATE,
   FORM_URL,
   GROUP_LABELS,
@@ -290,6 +291,23 @@ export function buildFollowupMessage(
 ): string {
   const k = r['Ticket No'];
   const tpl = tplFollowup.trim() ? tplFollowup : DEFAULT_FOLLOWUP_TEMPLATE;
+  return fillTemplate(tpl, r, names, truncateCase, maxCaseLen, {
+    sentAt: sent[k] || 'sebelumnya',
+    ageDays: ageDays(r, statuses, sent),
+  });
+}
+
+export function buildReminderMessage(
+  r: TicketRow,
+  tplReminder: string,
+  names: Record<string, string>,
+  truncateCase: boolean,
+  maxCaseLen: number,
+  sent: Record<string, string>,
+  statuses: Record<string, TicketStatus>
+): string {
+  const k = r['Ticket No'];
+  const tpl = tplReminder.trim() ? tplReminder : DEFAULT_REMINDER_TEMPLATE;
   return fillTemplate(tpl, r, names, truncateCase, maxCaseLen, {
     sentAt: sent[k] || 'sebelumnya',
     ageDays: ageDays(r, statuses, sent),
@@ -950,6 +968,7 @@ export function getBackupKeys(): string[] {
     STORAGE_KEYS.TPL,
     STORAGE_KEYS.TPL_R,
     STORAGE_KEYS.TPL_FU,
+    STORAGE_KEYS.TPL_REMINDER,
     STORAGE_KEYS.TPL_EMAIL_SUBJ,
     STORAGE_KEYS.TPL_EMAIL_BODY,
     STORAGE_KEYS.VIA,
@@ -1012,6 +1031,7 @@ export function applyBackup(text: string): void {
       if (typeof w.template === 'string') items[STORAGE_KEYS.TPL] = w.template;
       if (w.tplR) items[STORAGE_KEYS.TPL_R] = JSON.stringify(w.tplR);
       if (typeof w.tplFollowup === 'string') items[STORAGE_KEYS.TPL_FU] = w.tplFollowup;
+      if (typeof w.tplReminder === 'string') items[STORAGE_KEYS.TPL_REMINDER] = w.tplReminder;
       if (w.tplEmail && typeof w.tplEmail === 'object') {
         const em = w.tplEmail as { subject?: unknown; body?: unknown };
         if (typeof em.subject === 'string') items[STORAGE_KEYS.TPL_EMAIL_SUBJ] = em.subject;
@@ -1037,6 +1057,7 @@ export function applyBackup(text: string): void {
   const plain = [
     STORAGE_KEYS.TPL,
     STORAGE_KEYS.TPL_FU,
+    STORAGE_KEYS.TPL_REMINDER,
     STORAGE_KEYS.TPL_EMAIL_SUBJ,
     STORAGE_KEYS.TPL_EMAIL_BODY,
     STORAGE_KEYS.RESP_URL,

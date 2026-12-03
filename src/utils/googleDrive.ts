@@ -47,6 +47,7 @@ export interface DriveDatasetPayload {
     template: string;
     tplR: TemplateRatings;
     tplFollowup?: string;
+    tplReminder?: string;
     tplEmail?: EmailTemplateSettings;
     theme: ThemeSettings;
     respUrl: string;

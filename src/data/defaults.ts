@@ -184,6 +184,7 @@ export const STORAGE_KEYS = {
   TPL: 'csat_wa_template_v1',
   TPL_R: 'csat_wa_template_rating_v1',
   TPL_FU: 'csat_wa_template_followup_v1',
+  TPL_REMINDER: 'csat_wa_template_reminder_v1',
   TPL_EMAIL_SUBJ: 'csat_wa_template_email_subject_v1',
   TPL_EMAIL_BODY: 'csat_wa_template_email_body_v1',
   VIA: 'csat_wa_via_v1',
@@ -211,6 +212,7 @@ export const STORE_LABELS: Record<string, string> = {
   csat_wa_template_v1: 'Template WA',
   csat_wa_template_rating_v1: 'Template per rating',
   csat_wa_template_followup_v1: 'Template pengingat follow-up',
+  csat_wa_template_reminder_v1: 'Template reminder follow-up WA',
   csat_wa_template_email_subject_v1: 'Subjek template email',
   csat_wa_template_email_body_v1: 'Isi template email',
   csat_wa_phone_v1: 'Nomor diubah',
@@ -230,6 +232,7 @@ export const GROUP_LABELS = {
   low: 'Rating 1–2',
   mid: 'Rating 3',
   followup: 'Pengingat Follow-up',
+  reminder: 'Reminder Follow-up WA',
   email: 'Email Follow-up',
 } as const;
 
@@ -303,6 +306,44 @@ Terima kasih atas perhatian dan kerja samanya, Ka {nama}.
 Best Regards,
 Muhammad Yuswan Abdillah
 L1 DMS Support`;
+
+export const DEFAULT_REMINDER_TEMPLATE = `Selamat {salam}, Ka {nama}.
+
+Mohon izin mengganggu waktunya.
+Mohon izin *Reminder* ka {nama}
+
+Kami bermaksud melakukan konfirmasi dan evaluasi terkait pelayanan Agent L1 DMS dalam proses penanganan case pada ticket {tiket} dengan detail berikut :
+
+DT CODE - DT NAME : {dt_code}-{dt_name}
+Nomor Ticket : {tiket}
+Tanggal Ticket : {tanggal}
+Case : {case}
+Agent L1 : {agent}
+
+Data Requestor :
+Nama : {nama}
+Email : {email}
+No. HP : {hp}
+
+CSAT Rating : {rating}
+CSAT Answer : {jawaban}
+
+Sehubungan dengan hal tersebut, kami mohon kesediaan Ka {nama} untuk meluangkan waktu sejenak mengisi form berikut sebagai bagian dari proses evaluasi dan peningkatan kualitas pelayanan L1 DMS:
+
+{link_form}
+
+Mohon kiranya form tersebut dapat diisi berdasarkan pengalaman Ka {nama} selama proses penanganan ticket.
+
+Masukan yang diberikan sangat berarti bagi kami sebagai bahan evaluasi untuk meningkatkan kualitas pelayanan dan dukungan L1 DMS ke depannya.
+
+Atas waktu, perhatian, dan kesediaan Ka {nama} untuk memberikan feedback, kami ucapkan terima kasih.
+
+Best Regards,
+Muhammad Yuswan Abdillah
+L1 DMS Support
+WA Business : +62 8111 997 2833 (Chat Only)
+Email : dms-servicedesk.indonesia@Unilever.com
+Working Days : Senin - Sabtu | 08:00 - 20:00 WIB`;
 
 export const DEFAULT_EMAIL_SUBJECT = `Follow-up Evaluasi CSAT Ticket {tiket} ({dt_code} - {dt_name})`;
 

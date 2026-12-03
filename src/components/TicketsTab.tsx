@@ -22,6 +22,8 @@ import {
   RotateCcw,
   Layers,
   X,
+  BellRing,
+  PhoneCall,
 } from 'lucide-react';
 import { STATUSES } from '../data/defaults';
 import type {
@@ -92,7 +94,9 @@ interface TicketsTabProps {
   onBulkChangeStatus: (rowsToUpdate: TicketRow[], status: TicketStatus) => void;
   onBulkAddNote: (rowsToUpdate: TicketRow[], noteText: string, mode: BulkNoteMode) => void;
   onOpenHistory: (row: TicketRow) => void;
+  onCallDistributor: (idx: number) => void;
   onSendWA: (idx: number) => void;
+  onSendReminderWA: (idx: number) => void;
   onSendFollowupWA: (idx: number) => void;
   onOpenPreview: (idx: number) => void;
   onSendEmail: (idx: number) => void;
@@ -145,7 +149,9 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onBulkChangeStatus,
   onBulkAddNote,
   onOpenHistory,
+  onCallDistributor,
   onSendWA,
+  onSendReminderWA,
   onSendFollowupWA,
   onOpenPreview,
   onSendEmail,
@@ -1395,6 +1401,20 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
 
                     <td className="px-3 py-3 align-top">
                       <div className="flex flex-col gap-1.5">
+                        <button
+                          type="button"
+                          disabled={!phoneValid}
+                          onClick={() => onCallDistributor(i)}
+                          title={
+                            phoneValid
+                              ? `Hubungi nomor distributor +${ph} (Ka ${nameOf(r, names)})`
+                              : 'Nomor telepon distributor belum valid'
+                          }
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--accent)]/45 bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+                        >
+                          <PhoneCall className="h-3 w-3" />
+                          Call
+                        </button>
                         {isNeedFu ? (
                           <button
                             type="button"
@@ -1421,6 +1441,20 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                             Kirim WA
                           </button>
                         )}
+                        <button
+                          type="button"
+                          disabled={!phoneValid}
+                          onClick={() => onSendReminderWA(i)}
+                          title={
+                            phoneValid
+                              ? 'Kirim pesan Reminder Follow-up WA'
+                              : 'Nomor WA belum valid'
+                          }
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--warning)]/60 bg-[var(--warning-soft)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--warning)] transition-colors hover:border-[var(--warning)] hover:bg-[var(--warning)] hover:text-white disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+                        >
+                          <BellRing className="h-3 w-3" />
+                          Reminder WA
+                        </button>
                         <button
                           type="button"
                           onClick={() => onOpenPreview(i)}

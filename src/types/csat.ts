@@ -57,7 +57,7 @@ export type SortKey = '' | 'ticket' | 'dt' | 'req' | 'agent' | 'rating' | 'statu
 
 export type PeriodPreset = 'all' | '7' | '30' | 'month' | 'custom';
 
-export type TemplateGroup = 'all' | 'low' | 'mid' | 'followup' | 'email';
+export type TemplateGroup = 'all' | 'low' | 'mid' | 'followup' | 'reminder' | 'email';
 
 export interface TemplateRatings {
   low: string;
@@ -99,8 +99,10 @@ export interface ToastMessage {
 }
 
 export type TicketActivityType =
+  | 'phone_call'
   | 'wa_sent'
   | 'wa_followup'
+  | 'wa_reminder'
   | 'email_sent'
   | 'status_changed'
   | 'note_updated'
@@ -136,6 +138,7 @@ export interface TeamWorkspaceMeta {
   tplLow: string;
   tplMid: string;
   tplFollowup: string;
+  tplReminder?: string;
   tplEmailSubject: string;
   tplEmailBody: string;
   respUrl: string;

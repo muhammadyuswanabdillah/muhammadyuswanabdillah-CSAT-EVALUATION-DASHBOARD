@@ -121,7 +121,7 @@ export const TeamCollabModal: React.FC<TeamCollabModalProps> = ({
 
   const nowMs = Date.now();
   const isMemberOnline = (m: WorkspaceMemberPresence) =>
-    Boolean(m.lastSeenAt && nowMs - m.lastSeenAt.getTime() < 2 * 60 * 1000);
+    Boolean(m.lastSeenAt && nowMs - m.lastSeenAt.getTime() < 4 * 60 * 1000);
 
   const onlineMembers = members.filter(isMemberOnline);
   const sortedMembers = [...members].sort((a, b) => {

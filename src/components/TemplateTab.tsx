@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Save, RotateCcw, Copy, AlertCircle, CheckCircle2, Eye, Mail, MessageSquare } from 'lucide-react';
+import { Save, RotateCcw, Copy, AlertCircle, CheckCircle2, Eye, Mail, MessageSquare, BellRing } from 'lucide-react';
 import {
   DEFAULT_EMAIL_BODY,
   DEFAULT_EMAIL_SUBJECT,
   DEFAULT_FOLLOWUP_TEMPLATE,
+  DEFAULT_REMINDER_TEMPLATE,
   DEFAULT_TEMPLATE,
   GROUP_LABELS,
   TEMPLATE_VARS,
@@ -25,6 +26,7 @@ interface TemplateTabProps {
   template: string;
   tplR: TemplateRatings;
   tplFollowup: string;
+  tplReminder: string;
   tplEmail: EmailTemplateSettings;
   truncateCase: boolean;
   maxCaseLen: number;
@@ -40,6 +42,7 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
   template,
   tplR,
   tplFollowup,
+  tplReminder,
   tplEmail,
   truncateCase,
   maxCaseLen,
@@ -51,6 +54,7 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
   const savedBodyFor = (g: TemplateGroup): string => {
     if (g === 'all') return template;
     if (g === 'followup') return tplFollowup;
+    if (g === 'reminder') return tplReminder;
     if (g === 'email') return tplEmail.body;
     return tplR[g] || '';
   };
@@ -71,7 +75,7 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
       setActiveField('body');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [group, template, tplR.low, tplR.mid, tplFollowup, tplEmail.subject, tplEmail.body]);
+  }, [group, template, tplR.low, tplR.mid, tplFollowup, tplReminder, tplEmail.subject, tplEmail.body]);
 
   useEffect(() => {
     if (sampleIdx >= rows.length && rows.length > 0) {
@@ -160,6 +164,9 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
     } else if (group === 'followup') {
       setDraft(DEFAULT_FOLLOWUP_TEMPLATE);
       onNotify('Template pengingat follow-up bawaan dimuat, klik Simpan');
+    } else if (group === 'reminder') {
+      setDraft(DEFAULT_REMINDER_TEMPLATE);
+      onNotify('Template Reminder Follow-up WA bawaan dimuat, klik Simpan');
     } else if (group === 'email') {
       setSubjectDraft(DEFAULT_EMAIL_SUBJECT);
       setDraft(DEFAULT_EMAIL_BODY);
@@ -184,6 +191,10 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
       onNotify('Template pengingat follow-up tidak boleh kosong', 'warning');
       return;
     }
+    if (group === 'reminder' && !draft.trim()) {
+      onNotify('Template Reminder Follow-up WA tidak boleh kosong', 'warning');
+      return;
+    }
     if (group === 'email' && (!subjectDraft.trim() || !draft.trim())) {
       onNotify('Subjek dan isi email follow-up tidak boleh kosong', 'warning');
       return;
@@ -204,6 +215,9 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
     }
     if (group === 'followup') {
       return 'Dipakai otomatis saat mengirim pengingat Follow-up WA untuk tiket berstatus Dikirim yang melewati batas hari follow-up. Mendukung {kirim_terakhir} dan {umur_hari}.';
+    }
+    if (group === 'reminder') {
+      return 'Dipakai saat menekan tombol Reminder WA di bawah tombol Kirim WA pada tabel Tiket & Kirim WA.';
     }
     if (group === 'email') {
       return 'Dipakai saat menekan tombol Follow-up Email (jika nomor WA bermasalah/kosong dan alamat email tersedia).';
@@ -235,6 +249,7 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
               <option value="all">Umum (semua rating)</option>
               <option value="low">Rating 1–2</option>
               <option value="mid">Rating 3</option>
+              <option value="reminder">Template Reminder Follow-up WA</option>
               <option value="followup">Pengingat Follow-up (WA ulang)</option>
               <option value="email">Email Follow-up (Subjek &amp; Isi)</option>
             </select>
@@ -257,7 +272,7 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
                     : undefined
                 }
                 className={`rounded-md border px-2 py-1 font-mono-num text-[11px] font-medium transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] ${
-                  isFuVar && group === 'followup'
+                  isFuVar && (group === 'followup' || group === 'reminder')
                     ? 'border-[var(--warning)]/50 bg-[var(--warning-soft)] text-[var(--warning)]'
                     : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)]'
                 }`}
@@ -311,9 +326,11 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
                 ? 'Masukkan isi template WA...'
                 : group === 'followup'
                   ? 'Masukkan isi pesan pengingat follow-up WA...'
-                  : group === 'email'
-                    ? 'Masukkan isi email follow-up...'
-                    : 'Kosongkan untuk memakai template umum, atau tulis pesan khusus...'
+                  : group === 'reminder'
+                    ? 'Masukkan isi pesan Reminder Follow-up WA...'
+                    : group === 'email'
+                      ? 'Masukkan isi email follow-up...'
+                      : 'Kosongkan untuk memakai template umum, atau tulis pesan khusus...'
             }
             className={`w-full flex-1 resize-y rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 font-mono-num text-xs leading-relaxed text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none ${
               group === 'email' ? 'min-h-[310px]' : 'min-h-[380px]'
@@ -390,6 +407,8 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
           <div className="flex items-center gap-2">
             {group === 'email' ? (
               <Mail className="h-4 w-4 text-[var(--accent)]" />
+            ) : group === 'reminder' ? (
+              <BellRing className="h-4 w-4 text-[var(--warning)]" />
             ) : group === 'followup' ? (
               <MessageSquare className="h-4 w-4 text-[var(--warning)]" />
             ) : (
@@ -398,9 +417,11 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
             <h2 className="text-sm font-bold text-[var(--text)]">
               {group === 'email'
                 ? 'Pratinjau Email'
-                : group === 'followup'
-                  ? 'Pratinjau Pengingat Follow-up WA'
-                  : 'Pratinjau Pesan'}
+                : group === 'reminder'
+                  ? 'Pratinjau Reminder Follow-up WA'
+                  : group === 'followup'
+                    ? 'Pratinjau Pengingat Follow-up WA'
+                    : 'Pratinjau Pesan'}
             </h2>
           </div>
           <select

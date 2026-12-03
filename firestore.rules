@@ -104,7 +104,7 @@ service cloud.firestore {
           'id', 'name', 'ownerId', 'ownerName', 'joinCode', 'sourceName',
           'rowCount', 'chunkCount', 'datasetVersion',
           'target', 'fuDaysThreshold', 'slaHoursThreshold',
-          'template', 'tplLow', 'tplMid', 'tplFollowup',
+          'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
           'tplEmailSubject', 'tplEmailBody', 'respUrl',
           'createdAt', 'updatedAt', 'updatedByUid', 'updatedByName'
         ])
@@ -125,6 +125,7 @@ service cloud.firestore {
         && data.tplLow is string && data.tplLow.size() <= 10000
         && data.tplMid is string && data.tplMid.size() <= 10000
         && data.tplFollowup is string && data.tplFollowup.size() <= 10000
+        && (!('tplReminder' in data) || (data.tplReminder is string && data.tplReminder.size() <= 10000))
         && data.tplEmailSubject is string && data.tplEmailSubject.size() <= 500
         && data.tplEmailBody is string && data.tplEmailBody.size() <= 10000
         && data.respUrl is string && data.respUrl.size() <= 1000
@@ -253,7 +254,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'joinCode', 'sourceName', 'rowCount', 'chunkCount', 'datasetVersion',
               'target', 'fuDaysThreshold', 'slaHoursThreshold',
-              'template', 'tplLow', 'tplMid', 'tplFollowup',
+              'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
               'tplEmailSubject', 'tplEmailBody', 'respUrl',
               'updatedAt', 'updatedByUid', 'updatedByName'
             ])) ||
@@ -261,7 +262,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'sourceName', 'rowCount', 'chunkCount', 'datasetVersion',
             'target', 'fuDaysThreshold', 'slaHoursThreshold',
-            'template', 'tplLow', 'tplMid', 'tplFollowup',
+            'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
             'tplEmailSubject', 'tplEmailBody', 'respUrl',
             'updatedAt', 'updatedByUid', 'updatedByName'
           ])

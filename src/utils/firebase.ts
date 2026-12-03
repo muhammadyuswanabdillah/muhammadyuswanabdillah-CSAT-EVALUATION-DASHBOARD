@@ -84,8 +84,8 @@ export function formatCloudError(error: unknown): string {
     const upgradeUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
     return `Kuota baca harian gratis Firestore tercapai dan akan direset besok. Cek detail database di: ${upgradeUrl}`;
   }
-  if (/Quota exceeded/i.test(msg)) {
-    return 'Kuota harian Firestore tercapai dan akan direset otomatis besok.';
+  if (/resource-exhausted|Quota exceeded|Quota limit exceeded/i.test(msg)) {
+    return 'Kuota tulis harian gratis Firestore tercapai (reset otomatis setiap hari). Perubahan tetap tersimpan aman di browser.';
   }
   if (/Missing or insufficient permissions|permission-denied/i.test(msg)) {
     return 'Akses ditolak Firestore (pastikan akun Google terverifikasi, ID ruang kerja & kode gabung benar, atau Anda masih terdaftar sebagai anggota).';

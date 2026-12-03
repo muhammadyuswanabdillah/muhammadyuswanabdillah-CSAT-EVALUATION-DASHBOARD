@@ -177,6 +177,11 @@
           "maxLength": 10000,
           "description": "Shared WhatsApp follow-up reminder template."
         },
+        "tplReminder": {
+          "type": "string",
+          "maxLength": 10000,
+          "description": "Shared WhatsApp Reminder Follow-up template."
+        },
         "tplEmailSubject": {
           "type": "string",
           "maxLength": 500,
