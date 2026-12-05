@@ -169,7 +169,16 @@ export const DEFAULT_SOURCE = 'CSAT_RATING_NOVEMBER-30112026.xls';
 export const FORM_URL =
   'https://docs.google.com/forms/d/e/1FAIpQLSf9zKoDr8Z3SnoHGF--KDrEdZg8_cL99uipSMck5TAGmdqA8g/viewform';
 export const RESP_DEFAULT_URL =
-  'https://docs.google.com/spreadsheets/d/1K-IG8MONZP36t9UYakQQFBc2Nz8T8DjqydSgThem89g/edit?gid=1750511051#gid=1750511051';
+  'https://docs.google.com/spreadsheets/d/1qQW3notyQHU5wVOIHISgI0ulyg9fE_hs41WXTBw0kIA/edit?gid=1843850537#gid=1843850537';
+export const LEGACY_RESP_SHEET_ID = '1K-IG8MONZP36t9UYakQQFBc2Nz8T8DjqydSgThem89g';
+
+export function normalizeRespSheetUrl(url?: string | null): string {
+  const trimmed = String(url || '').trim();
+  if (!trimmed || trimmed.includes(LEGACY_RESP_SHEET_ID)) {
+    return RESP_DEFAULT_URL;
+  }
+  return trimmed;
+}
 
 export const DEFAULT_BANNER_SRC = '/assets/default-banner.jpg';
 export const MAX_BANNER = 5;

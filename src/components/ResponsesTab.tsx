@@ -10,7 +10,9 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import type { FormResponse, PeriodPreset, RespColMap, TicketRow } from '../types/csat';
+import { RESP_DEFAULT_URL } from '../data/defaults';
 import {
+  findMatchedTicketsForResp,
   fmtDate,
   fromIso,
   gVal,
@@ -198,6 +200,19 @@ export const ResponsesTab: React.FC<ResponsesTabProps> = ({
             <RefreshCw className={`h-3.5 w-3.5 ${isLoadingSheet ? 'animate-spin' : ''}`} />
             {isLoadingSheet ? 'Memuat…' : 'Muat dari Google Sheet'}
           </button>
+          {respUrl.trim() !== RESP_DEFAULT_URL && (
+            <button
+              type="button"
+              onClick={() => {
+                onChangeRespUrl(RESP_DEFAULT_URL);
+                onLoadSheet(RESP_DEFAULT_URL);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Sheet bawaan
+            </button>
+          )}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
@@ -388,7 +403,9 @@ export const ResponsesTab: React.FC<ResponsesTabProps> = ({
                   alasan.length > 180
                     ? alasan.slice(0, 180).replace(/\s+\S*$/, '') + ' …'
                     : alasan;
-                const matched = respMatchesTicket(x, rows, respMap);
+                const matchedTickets = findMatchedTicketsForResp(x, rows, respMap);
+                const sheetTicketNo = gVal(x, respMap, 'ticketNo');
+                const matched = matchedTickets.length > 0;
                 return (
                   <tr
                     key={x.i}
@@ -429,10 +446,22 @@ export const ResponsesTab: React.FC<ResponsesTabProps> = ({
                     </td>
                     <td className="px-4 py-3 align-top whitespace-nowrap">
                       {matched ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--success)]">
-                          <Check className="h-3.5 w-3.5" />
-                          Cocok
-                        </span>
+                        <div className="space-y-0.5">
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--success)]">
+                            <Check className="h-3.5 w-3.5" />
+                            Cocok
+                          </span>
+                          <div className="font-mono-num text-[11px] font-medium text-[var(--text)]">
+                            {matchedTickets.map((t) => t['Ticket No']).join(', ')}
+                          </div>
+                        </div>
+                      ) : sheetTicketNo ? (
+                        <div className="space-y-0.5">
+                          <span className="font-mono-num text-[11px] font-semibold text-[var(--text)]">
+                            {sheetTicketNo}
+                          </span>
+                          <div className="text-[11px] text-[var(--muted)]">Tidak di tabel aktif</div>
+                        </div>
                       ) : (
                         <span className="text-xs text-[var(--muted)]">–</span>
                       )}

@@ -47,6 +47,7 @@ import {
   MAX_BANNER,
   RESP_DEFAULT_URL,
   STORAGE_KEYS,
+  normalizeRespSheetUrl,
 } from './data/defaults';
 import type {
   AccentKey,
@@ -189,6 +190,7 @@ import {
 
 const EMPTY_RESP_MAP: RespColMap = {
   ts: -1,
+  ticketNo: -1,
   email: -1,
   kode: -1,
   nama: -1,
@@ -519,7 +521,12 @@ export default function App() {
   // Responses Form state
   const [respUrl, setRespUrl] = useState<string>(() => {
     try {
-      return localStorage.getItem(STORAGE_KEYS.RESP_URL) || RESP_DEFAULT_URL;
+      const saved = localStorage.getItem(STORAGE_KEYS.RESP_URL);
+      const resolved = normalizeRespSheetUrl(saved || RESP_DEFAULT_URL);
+      if (saved && saved !== resolved) {
+        localStorage.setItem(STORAGE_KEYS.RESP_URL, resolved);
+      }
+      return resolved;
     } catch {
       return RESP_DEFAULT_URL;
     }
@@ -890,7 +897,8 @@ export default function App() {
             : prev
         );
         if (meta.respUrl) {
-          setRespUrl((prev) => (prev !== meta.respUrl ? meta.respUrl : prev));
+          const resolvedRespUrl = normalizeRespSheetUrl(meta.respUrl);
+          setRespUrl((prev) => (prev !== resolvedRespUrl ? resolvedRespUrl : prev));
         }
 
         if (
@@ -1911,7 +1919,7 @@ export default function App() {
               });
             }
             if (w.theme) setTheme(w.theme);
-            if (w.respUrl) setRespUrl(w.respUrl);
+            if (w.respUrl) setRespUrl(normalizeRespSheetUrl(w.respUrl));
             if (typeof w.target === 'number') setTarget(w.target);
             if (typeof w.slaHours === 'number' && w.slaHours >= 1) {
               setSlaHoursThreshold(w.slaHours);
@@ -1946,7 +1954,9 @@ export default function App() {
                   localStorage.setItem(STORAGE_KEYS.TPL_EMAIL_BODY, w.tplEmail.body);
                 }
               }
-              if (w.respUrl) localStorage.setItem(STORAGE_KEYS.RESP_URL, w.respUrl);
+              if (w.respUrl) {
+                localStorage.setItem(STORAGE_KEYS.RESP_URL, normalizeRespSheetUrl(w.respUrl));
+              }
               if (typeof w.target === 'number') {
                 localStorage.setItem(STORAGE_KEYS.TARGET, String(w.target));
               }

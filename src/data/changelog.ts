@@ -21,13 +21,36 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    id: '2026-12-05',
+    date: '05 Desember 2026',
+    isoDate: '2026-12-05',
+    version: 'v2.5',
+    summary:
+      'Integrasi sumber Google Sheet terbaru untuk menu Respons Form dengan dukungan pencocokan langsung berdasarkan Nomor Tiket dan kolom evaluasi terbaru.',
+    isLatest: true,
+    items: [
+      {
+        id: 'upd-new-resp-sheet',
+        category: 'Peningkatan',
+        area: 'Respons Form',
+        title: 'Sumber Google Sheet Respons Form Baru & Pencocokan Nomor Tiket',
+        description:
+          'Memperbarui sumber Google Sheet bawaan pada menu Respons Form serta mendukung pemetaan kolom format terbaru (Ticket No, Client Code, Alasan Ketidakpuasan, Harapan terhadap Agen, Pengalaman dengan Agen, dan Tahap yang Perlu Diperbaiki).',
+        details: [
+          'Jika baris respons memiliki kolom Ticket No, dashboard otomatis mencocokkannya langsung 1-on-1 ke nomor tiket terkait dan menampilkannya pada kolom Tiket.',
+          'Menambahkan tombol cepat Sheet bawaan apabila URL Google Sheet diubah secara manual.',
+          'Penyempurnaan deteksi permintaan ganti/berganti agen pada Grafik CSAT dari kolom Pengalaman dengan Agen.',
+        ],
+      },
+    ],
+  },
+  {
     id: '2026-12-03',
     date: '03 Desember 2026',
     isoDate: '2026-12-03',
     version: 'v2.4',
     summary:
       'Penambahan menu Log Update, pembaruan Panduan menyeluruh, tombol Call langsung ke nomor distributor, serta penguatan stabilitas sinkronisasi Cloud.',
-    isLatest: true,
     items: [
       {
         id: 'upd-log-and-guide',

@@ -120,8 +120,9 @@ const GUIDE_SECTIONS = [
     icon: FileSpreadsheet,
     items: [
       <>
-        Klik <strong>Muat dari Google Sheet</strong>, aktifkan sinkronisasi berkala, atau upload file
-        CSV/Excel respons secara langsung.
+        Klik <strong>Muat dari Google Sheet</strong> (atau <strong>Sheet bawaan</strong> untuk kembali
+        ke sheet default tim), aktifkan sinkronisasi berkala, atau upload file CSV/Excel respons
+        secara langsung.
       </>,
       <>
         <strong>Notifikasi Popup Respons Baru</strong>: setiap ada pengisian Google Form baru yang
@@ -129,9 +130,10 @@ const GUIDE_SECTIONS = [
         muncul otomatis agar tim bisa langsung meninjau respons terkait.
       </>,
       <>
-        <strong>Pencocokan Cerdas</strong>: mencocokkan respons ke tiket berdasarkan kode
-        distributor (termasuk kode distributor di dalam deskripsi/resolusi tiket untuk kode tiket
-        internal seperti <code>DMS/2026/...</code>), email requestor, dan kedekatan waktu pengisian.
+        <strong>Pencocokan Cerdas</strong>: bila respons memiliki kolom <strong>Ticket No</strong>,
+        dashboard langsung mencocokkan 1-on-1 ke nomor tiket terkait; jika tidak ada, pencocokan
+        memakai kode distributor (termasuk kode di deskripsi/resolusi tiket seperti{' '}
+        <code>DMS/2026/...</code>), email requestor, dan kedekatan waktu pengisian.
       </>,
       <>
         <strong>Filter tanggal &amp; Export</strong>: filter periode respons, lihat grafik tahap

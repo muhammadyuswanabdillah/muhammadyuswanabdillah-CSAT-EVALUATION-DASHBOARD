@@ -26,6 +26,7 @@ import {
   DEFAULT_SOURCE,
   DEFAULT_TEMPLATE,
   RESP_DEFAULT_URL,
+  normalizeRespSheetUrl,
 } from '../data/defaults';
 import type {
   TabKey,
@@ -303,7 +304,7 @@ export async function createTeamWorkspace(input: CreateWorkspaceInput): Promise<
     tplReminder: clampStr(input.tplReminder || DEFAULT_REMINDER_TEMPLATE, 10000),
     tplEmailSubject: clampStr(input.tplEmailSubject || DEFAULT_EMAIL_SUBJECT, 500),
     tplEmailBody: clampStr(input.tplEmailBody || DEFAULT_EMAIL_BODY, 10000),
-    respUrl: clampStr(input.respUrl || RESP_DEFAULT_URL, 1000),
+    respUrl: clampStr(normalizeRespSheetUrl(input.respUrl || RESP_DEFAULT_URL), 1000),
     createdAt: serverTimestampLite(),
     updatedAt: serverTimestampLite(),
     updatedByUid: input.user.uid,
@@ -510,7 +511,7 @@ function parseWorkspaceDoc(id: string, data: Record<string, unknown>): TeamWorks
     tplReminder: String(data.tplReminder || DEFAULT_REMINDER_TEMPLATE),
     tplEmailSubject: String(data.tplEmailSubject || DEFAULT_EMAIL_SUBJECT),
     tplEmailBody: String(data.tplEmailBody || DEFAULT_EMAIL_BODY),
-    respUrl: String(data.respUrl || RESP_DEFAULT_URL),
+    respUrl: normalizeRespSheetUrl(String(data.respUrl || RESP_DEFAULT_URL)),
     updatedAt: toDateOrNull(data.updatedAt),
     updatedByUid: String(data.updatedByUid || ''),
     updatedByName: String(data.updatedByName || ''),

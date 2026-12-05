@@ -25,6 +25,7 @@ export interface TicketRow {
 
 export interface RespColMap {
   ts: number;
+  ticketNo: number;
   email: number;
   kode: number;
   nama: number;

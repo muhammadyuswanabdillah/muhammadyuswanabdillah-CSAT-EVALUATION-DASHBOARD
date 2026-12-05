@@ -8,6 +8,7 @@ import {
   GROUP_LABELS,
   STATUSES,
   STORAGE_KEYS,
+  normalizeRespSheetUrl,
 } from '../data/defaults';
 import type {
   CsatStats,
@@ -611,14 +612,15 @@ export function detectCols(h: string[]): RespColMap {
   const f = (re: RegExp) => h.findIndex((x) => re.test(String(x).toLowerCase()));
   return {
     ts: f(/timestamp/),
+    ticketNo: f(/ticket\s*no|nomor\s*tiket/),
     email: f(/e-?mail/),
-    kode: f(/kode distributor/),
-    nama: f(/nama distributor/),
-    alasan: f(/alasan utama/),
-    saran: f(/sebaiknya dilakukan|ditingkatkan/),
+    kode: f(/kode distributor|client\s*code/),
+    nama: f(/nama distributor|client\s*name/),
+    alasan: f(/alasan utama|alasan ketidakpuasan/),
+    saran: f(/sebaiknya dilakukan|ditingkatkan|harapan terhadap agen/),
     role: f(/role|level akses/),
-    beda: f(/agen yang berbeda/),
-    tahap: f(/pada tahap mana/),
+    beda: f(/agen yang berbeda|pengalaman dengan agen/),
+    tahap: f(/pada tahap mana|tahap yang perlu diperbaiki/),
   };
 }
 
@@ -712,11 +714,21 @@ function isInternalOrParentClient(t: TicketRow): boolean {
   return !code || code === '15000432' || name.includes('UNILEVER');
 }
 
+function ticketNoMatches(x: FormResponse, t: TicketRow, respMap: RespColMap): boolean {
+  const respTicket = gVal(x, respMap, 'ticketNo').toUpperCase();
+  const rowTicket = String(t['Ticket No'] || '').trim().toUpperCase();
+  return Boolean(respTicket && rowTicket && respTicket === rowTicket);
+}
+
 function matchesDirectOrMentioned(
   x: FormResponse,
   t: TicketRow,
   respMap: RespColMap
 ): boolean {
+  const respTicket = gVal(x, respMap, 'ticketNo');
+  if (respTicket) {
+    return ticketNoMatches(x, t, respMap);
+  }
   if (!isDateValidForTicket(x, t)) return false;
   const respCode = gVal(x, respMap, 'kode');
   const ticketCode = String(t['Client Code'] || '').trim();
@@ -734,6 +746,7 @@ function matchesTicketWithContext(
   allRows?: TicketRow[]
 ): boolean {
   if (matchesDirectOrMentioned(x, t, respMap)) return true;
+  if (gVal(x, respMap, 'ticketNo')) return false;
   if (!isDateValidForTicket(x, t) || !emailMatchesTicket(x, t, respMap)) return false;
 
   const respCode = gVal(x, respMap, 'kode');
@@ -776,11 +789,14 @@ export function findMatchedTicketsForResp(
 
 export function respFingerprint(x: FormResponse, respMap: RespColMap): string {
   const ts = respMap.ts >= 0 ? String(x.v[respMap.ts] || '').trim() : '';
+  const ticketNo = gVal(x, respMap, 'ticketNo').toUpperCase();
   const kode = gVal(x, respMap, 'kode');
   const email = gVal(x, respMap, 'email').toLowerCase();
   const alasan = gVal(x, respMap, 'alasan').slice(0, 60);
-  const key = `${ts}|${kode}|${email}|${alasan}`;
-  return key === '|||' ? `row-${x.i}` : key;
+  const key = ticketNo
+    ? `${ts}|${ticketNo}|${kode}|${email}|${alasan}`
+    : `${ts}|${kode}|${email}|${alasan}`;
+  return key === '|||' || key === '||||' ? `row-${x.i}` : key;
 }
 
 export function sheetRef(url: string): { id: string; gid: string } | null {
@@ -1038,7 +1054,9 @@ export function applyBackup(text: string): void {
         if (typeof em.body === 'string') items[STORAGE_KEYS.TPL_EMAIL_BODY] = em.body;
       }
       if (w.theme) items[STORAGE_KEYS.THEME] = JSON.stringify(w.theme);
-      if (typeof w.respUrl === 'string') items[STORAGE_KEYS.RESP_URL] = w.respUrl;
+      if (typeof w.respUrl === 'string') {
+        items[STORAGE_KEYS.RESP_URL] = normalizeRespSheetUrl(w.respUrl);
+      }
       if (typeof w.target === 'number') items[STORAGE_KEYS.TARGET] = String(w.target);
       if (typeof w.slaHours === 'number') items[STORAGE_KEYS.SLA_HOURS] = String(w.slaHours);
       if (w.history) items[STORAGE_KEYS.HISTORY] = JSON.stringify(w.history);

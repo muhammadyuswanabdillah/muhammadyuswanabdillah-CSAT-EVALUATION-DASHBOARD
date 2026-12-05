@@ -226,6 +226,13 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
     let ticketTextCount = 0;
     let wantSwitchAgent = 0;
 
+    const isAgentSwitchRequest = (val: string) =>
+      Boolean(
+        val &&
+          (/^(ya|iya|yes|ingin|mau|perlu)/i.test(val) ||
+            /\b(berganti|ganti[-\s]?ganti\s+agen|beda\s+agen|agen\s+(?:yang\s+)?berbeda)\b/i.test(val))
+      );
+
     if (topicSource === 'all' || topicSource === 'resp') {
       periodResp.forEach((x) => {
         const alasan = gVal(x, respMap, 'alasan');
@@ -236,14 +243,14 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
           addTopics(combined, 'resp');
         }
         const beda = gVal(x, respMap, 'beda').toLowerCase();
-        if (beda && /^(ya|iya|yes|ingin|mau|perlu)/i.test(beda)) {
+        if (isAgentSwitchRequest(beda)) {
           wantSwitchAgent++;
         }
       });
     } else {
       periodResp.forEach((x) => {
         const beda = gVal(x, respMap, 'beda').toLowerCase();
-        if (beda && /^(ya|iya|yes|ingin|mau|perlu)/i.test(beda)) {
+        if (isAgentSwitchRequest(beda)) {
           wantSwitchAgent++;
         }
       });
