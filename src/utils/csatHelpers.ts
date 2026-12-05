@@ -975,6 +975,166 @@ export function openExternalLink(url: string): void {
   a.remove();
 }
 
+export function buildPrefilledFormUrl(row: TicketRow, embedded = false): string {
+  const params = new URLSearchParams();
+  if (embedded) params.set('embedded', 'true');
+  params.set('usp', 'pp_url');
+  const code = String(row['Client Code'] || '').trim();
+  const name = String(row['Client Name'] || '').trim();
+  if (code) params.set('entry.1086124494', code);
+  if (name) params.set('entry.1661214119', name);
+  return `${FORM_URL}?${params.toString()}`;
+}
+
+export interface DailyDigestParams {
+  rows: TicketRow[];
+  sourceName: string;
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  resp: FormResponse[];
+  respMap: RespColMap;
+  target: number;
+  fuDaysThreshold: number;
+  slaHoursThreshold: number;
+}
+
+export function buildDailyDigestText(params: DailyDigestParams): string {
+  const {
+    rows,
+    sourceName,
+    statuses,
+    sent,
+    resp,
+    respMap,
+    target,
+    fuDaysThreshold,
+    slaHoursThreshold,
+  } = params;
+
+  const now = new Date();
+  const dateLabel = now.toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  });
+  const timeLabel = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} WIB`;
+
+  const summaryStats = stats(rows);
+  const counts: Record<TicketStatus, number> = {
+    Belum: 0,
+    Dikirim: 0,
+    Dibalas: 0,
+    Selesai: 0,
+  };
+  let lowCount = 0;
+  let needFuCount = 0;
+  let slaBreachCount = 0;
+  let formFilledCount = 0;
+
+  const topicMap = new Map<string, number>();
+  const urgentList: Array<{
+    ticketNo: string;
+    code: string;
+    name: string;
+    rating: number | null;
+    status: TicketStatus;
+    slaBreached: boolean;
+    elapsedHours: number;
+  }> = [];
+
+  rows.forEach((r) => {
+    const st = statusOf(r, statuses, sent);
+    counts[st] = (counts[st] || 0) + 1;
+
+    const n = ratingOf(r);
+    if (n !== null && n <= 2) lowCount += 1;
+    if (needFu(r, statuses, sent, fuDaysThreshold)) needFuCount += 1;
+
+    const sla = getTicketSlaInfo(r, statuses, sent, slaHoursThreshold);
+    if (sla.breached) slaBreachCount += 1;
+
+    if (resp.length > 0 && findMatches(r, resp, respMap).length > 0) {
+      formFilledCount += 1;
+    }
+
+    if (n !== null && n <= 3) {
+      const answerText = [r['CSAT Answer'], r['Description']].filter(Boolean).join(' ');
+      classifyComplaintTopics(answerText).forEach((topic) => {
+        topicMap.set(topic, (topicMap.get(topic) || 0) + 1);
+      });
+    }
+
+    if (st === 'Belum' || st === 'Dikirim') {
+      if (sla.breached || (n !== null && n <= 2)) {
+        urgentList.push({
+          ticketNo: r['Ticket No'],
+          code: r['Client Code'] || '-',
+          name: r['Client Name'] || '',
+          rating: n,
+          status: st,
+          slaBreached: sla.breached,
+          elapsedHours: sla.elapsedHours ?? 0,
+        });
+      }
+    }
+  });
+
+  const doneCount = counts.Dibalas + counts.Selesai;
+  const donePct = rows.length ? Math.round((doneCount / rows.length) * 100) : 0;
+
+  const topTopics = [...topicMap.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .filter(([t], _, arr) => t !== 'Lainnya / Umum' || arr.length <= 1)
+    .slice(0, 3);
+
+  urgentList.sort((a, b) => {
+    if (a.slaBreached !== b.slaBreached) return a.slaBreached ? -1 : 1;
+    const ar = a.rating ?? 99;
+    const br = b.rating ?? 99;
+    if (ar !== br) return ar - br;
+    return b.elapsedHours - a.elapsedHours;
+  });
+
+  const lines: string[] = [
+    '*REKAP EVALUASI CSAT HARIAN L1 DMS*',
+    `Tanggal: ${dateLabel} · ${timeLabel}`,
+    `Sumber: ${sourceName || 'Dataset CSAT'}`,
+    '',
+    '*Ringkasan Skor & Volume*',
+    `• Total Tiket: ${summaryStats.tot} (${summaryStats.c} berating)`,
+    `• Rata-rata CSAT: ${summaryStats.avg != null ? summaryStats.avg.toFixed(2) : '–'} / 5.00 (Target ${target.toFixed(1)})`,
+    `• Rating Rendah (≤ 2): ${lowCount} tiket${summaryStats.low != null ? ` (${summaryStats.low.toFixed(1)}%)` : ''}`,
+    '',
+    '*Progres Tindak Lanjut*',
+    `• Selesai: ${counts.Selesai} | Dibalas: ${counts.Dibalas} | Dikirim: ${counts.Dikirim} | Belum: ${counts.Belum}`,
+    `• Penyelesaian (Dibalas + Selesai): ${doneCount}/${rows.length} (${donePct}%)`,
+    `• Perlu Follow-up (>${fuDaysThreshold} hr): ${needFuCount} tiket`,
+    `• Lewat SLA (>${slaHoursThreshold} jam): ${slaBreachCount} tiket`,
+    `• Sudah Isi Google Form: ${resp.length ? `${formFilledCount} tiket` : 'Belum dimuat'}`,
+  ];
+
+  if (topTopics.length > 0) {
+    lines.push('', '*Topik Keluhan Terbanyak (Rating ≤ 3)*');
+    topTopics.forEach(([topic, count], idx) => {
+      lines.push(`${idx + 1}. ${topic} (${count} tiket)`);
+    });
+  }
+
+  if (urgentList.length > 0) {
+    lines.push('', `*Prioritas Tindak Lanjut (${Math.min(5, urgentList.length)} dari ${urgentList.length})*`);
+    urgentList.slice(0, 5).forEach((item) => {
+      const ratingTag = item.rating !== null ? `Rating ${item.rating}★` : 'Tanpa rating';
+      const slaTag = item.slaBreached ? ' · Lewat SLA' : '';
+      lines.push(
+        `• ${item.ticketNo} · ${item.code}${item.name ? ` (${item.name})` : ''} — ${ratingTag}, ${item.status}${slaTag}`
+      );
+    });
+  }
+
+  return lines.join('\n');
+}
+
 export function getBackupKeys(): string[] {
   return [
     STORAGE_KEYS.SENT,

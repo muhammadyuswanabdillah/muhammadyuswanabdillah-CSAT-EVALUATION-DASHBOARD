@@ -21,13 +21,84 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    id: '2026-12-05-v26',
+    date: '05 Desember 2026',
+    isoDate: '2026-12-05',
+    version: 'v2.6',
+    summary:
+      'Penambahan pencatatan hasil panggilan cepat setelah Call, auto-update status ke Dibalas saat form terisi, embed Google Form pre-fill, deteksi Repeat Case distributor, serta Rekap Harian siap kirim ke grup WA Leader.',
+    isLatest: true,
+    items: [
+      {
+        id: 'upd-call-outcome-logger',
+        category: 'Fitur Baru',
+        area: 'Tiket & Telepon',
+        title: 'Quick Log Hasil Panggilan Setelah Klik Call',
+        description:
+          'Menampilkan popup pencatatan cepat setelah tombol Call ditekan agar tim langsung memilih hasil panggilan (Janji Isi Form, Dibantu Isi Form, Selesai Dijelaskan, Tidak Diangkat, atau Nomor Tidak Aktif) beserta catatan tambahan.',
+        details: [
+          'Dapat langsung memperbarui status tiket dan menambahkan catatan tanpa menimpa catatan sebelumnya.',
+          'Tersedia tombol Simpan & Buka Form apabila ingin memandu pengisian Google Form langsung saat menelepon.',
+          'Seluruh hasil panggilan tercatat pada Riwayat Aktivitas tiket dan ikut tersinkron ke Tim Cloud.',
+        ],
+      },
+      {
+        id: 'upd-auto-mark-responded',
+        category: 'Fitur Baru',
+        area: 'Respons Form',
+        title: 'Auto-Update Status ke Dibalas Saat Form Terisi',
+        description:
+          'Tiket berstatus Belum atau Dikirim yang terdeteksi cocok dengan respons Google Form otomatis berubah menjadi Dibalas tanpa menimpa tiket yang sudah Selesai.',
+        details: [
+          'Tersedia pengaturan on/off di tab Respons Form maupun di popup notifikasi respons baru.',
+          'Setiap perubahan otomatis tetap dicatat ke riwayat aktivitas tiket dan disinkronkan ke Tim Cloud dalam satu batch hemat kuota.',
+        ],
+      },
+      {
+        id: 'upd-embed-prefill-form',
+        category: 'Fitur Baru',
+        area: 'Tiket & Google Form',
+        title: 'Buka & Pre-fill Google Form Langsung di Dashboard',
+        description:
+          'Menambahkan tombol Isi Form di kolom aksi setiap tiket untuk menampilkan Google Form evaluasi langsung di dalam modal dashboard.',
+        details: [
+          'Kode Distributor dan Nama Distributor terisi otomatis (pre-filled) ke formulir berdasarkan data tiket terkait.',
+          'Dilengkapi tombol Muat Ulang Respons dan Buka di Tab Baru sebagai alternatif bila browser memblokir embed.',
+        ],
+      },
+      {
+        id: 'upd-repeat-case-badge',
+        category: 'Fitur Baru',
+        area: 'Tiket & Analitik',
+        title: 'Penanda Kasus Berulang per Distributor (Repeat Case)',
+        description:
+          'Menandai otomatis distributor yang muncul pada lebih dari satu tiket di dataset aktif dengan lencana Repeat Case · Nx.',
+        details: [
+          'Klik lencana Repeat Case untuk melihat ringkasan seluruh tiket distributor terkait, sebaran rating, catatan tim, hingga status respons form.',
+          'Tersedia tombol filter cepat untuk menampilkan seluruh tiket distributor tersebut di tabel utama.',
+        ],
+      },
+      {
+        id: 'upd-daily-wa-digest',
+        category: 'Fitur Baru',
+        area: 'Pelaporan & WA',
+        title: 'Ringkasan Rekap Harian Siap Kirim ke Grup WA Leader',
+        description:
+          'Menambahkan tombol Rekap Harian WA di toolbar tabel untuk menyusun laporan harian terformat rapi untuk WhatsApp.',
+        details: [
+          'Merangkum skor rata-rata CSAT, jumlah rating rendah, komposisi status, jumlah perlu follow-up, lewat SLA, topik keluhan teratas, dan daftar tiket prioritas.',
+          'Teks dapat disunting langsung sebelum disalin ke clipboard atau dibuka langsung di WhatsApp.',
+        ],
+      },
+    ],
+  },
+  {
     id: '2026-12-05',
     date: '05 Desember 2026',
     isoDate: '2026-12-05',
     version: 'v2.5',
     summary:
       'Integrasi sumber Google Sheet terbaru untuk menu Respons Form dengan dukungan pencocokan langsung berdasarkan Nomor Tiket dan kolom evaluasi terbaru.',
-    isLatest: true,
     items: [
       {
         id: 'upd-new-resp-sheet',

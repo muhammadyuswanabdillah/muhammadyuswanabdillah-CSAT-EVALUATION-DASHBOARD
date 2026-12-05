@@ -24,6 +24,9 @@ import {
   X,
   BellRing,
   PhoneCall,
+  Repeat,
+  ClipboardList,
+  Share2,
 } from 'lucide-react';
 import { STATUSES } from '../data/defaults';
 import type {
@@ -103,6 +106,9 @@ interface TicketsTabProps {
   onStartQueue: (indices: number[]) => void;
   onStartFollowupQueue: (indices: number[]) => void;
   onOpenRespDetail: (item: FormResponse) => void;
+  onOpenFormModal: (row: TicketRow) => void;
+  onOpenRepeatCase: (clientCode: string, clientName: string, list: TicketRow[]) => void;
+  onOpenDailyDigest: () => void;
 }
 
 export const TicketsTab: React.FC<TicketsTabProps> = ({
@@ -158,6 +164,9 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onStartQueue,
   onStartFollowupQueue,
   onOpenRespDetail,
+  onOpenFormModal,
+  onOpenRepeatCase,
+  onOpenDailyDigest,
 }) => {
   const [ratingPopOpen, setRatingPopOpen] = useState(false);
   const [statusPopOpen, setStatusPopOpen] = useState(false);
@@ -233,6 +242,18 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     });
     return m;
   }, [rows, phones]);
+
+  const clientTicketMap = useMemo(() => {
+    const map = new Map<string, TicketRow[]>();
+    rows.forEach((r) => {
+      const code = String(r['Client Code'] || '').trim().toUpperCase();
+      if (!code) return;
+      const arr = map.get(code) || [];
+      arr.push(r);
+      map.set(code, arr);
+    });
+    return map;
+  }, [rows]);
 
   const queueIndices = useMemo(
     () =>
@@ -872,6 +893,15 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
             <span className="text-[11px] text-[var(--muted)]">
               Mengikuti pencarian, filter &amp; urutan tabel.
             </span>
+            <button
+              type="button"
+              onClick={onOpenDailyDigest}
+              title="Buat ringkasan evaluasi harian siap tempel atau kirim ke grup WhatsApp Leader"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              Rekap Harian WA
+            </button>
             {fuQueueIndices.length > 0 && (
               <button
                 type="button"
@@ -1218,6 +1248,8 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                 const isSelected = selectedSet.has(k);
                 const sla = getTicketSlaInfo(r, statuses, sent, slaHoursThreshold);
                 const histEntries = history[k] || [];
+                const clientCodeKey = String(r['Client Code'] || '').trim().toUpperCase();
+                const repeatTickets = clientCodeKey ? clientTicketMap.get(clientCodeKey) || [] : [];
 
                 return (
                   <tr
@@ -1265,6 +1297,19 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                       <div className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
                         {r['Client Name']}
                       </div>
+                      {repeatTickets.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenRepeatCase(r['Client Code'], r['Client Name'], repeatTickets)
+                          }
+                          title={`Distributor ini muncul pada ${repeatTickets.length} tiket di dataset — klik untuk lihat riwayat kasus`}
+                          className="mt-1 inline-flex items-center gap-1 rounded bg-[var(--warning-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--warning)] hover:opacity-85"
+                        >
+                          <Repeat className="h-2.5 w-2.5 shrink-0" />
+                          Repeat Case · {repeatTickets.length}x
+                        </button>
+                      )}
                     </td>
 
                     <td className="min-w-[155px] px-3 py-3 align-top">
@@ -1462,6 +1507,15 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                         >
                           <Eye className="h-3 w-3" />
                           Lihat/Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenFormModal(r)}
+                          title="Buka Google Form CSAT dengan Kode & Nama Distributor terisi otomatis (cocok untuk pengisian via telepon)"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                        >
+                          <ClipboardList className="h-3 w-3" />
+                          Isi Form
                         </button>
                         <button
                           type="button"

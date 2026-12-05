@@ -19,8 +19,14 @@ import {
   ArrowRight,
   Check,
   PhoneCall,
+  ExternalLink,
+  RefreshCw,
+  Repeat,
+  Star,
+  Share2,
+  ClipboardList,
 } from 'lucide-react';
-import { STORE_LABELS } from '../data/defaults';
+import { STATUSES, STORE_LABELS } from '../data/defaults';
 import type {
   ConfirmState,
   DateRange,
@@ -33,7 +39,9 @@ import type {
   ToastMessage,
 } from '../types/csat';
 import {
+  buildPrefilledFormUrl,
   findMatchedTicketsForResp,
+  findMatches,
   fmtDate,
   formatKB,
   getStorageStats,
@@ -42,6 +50,8 @@ import {
   inRange,
   nameOf,
   normPhone,
+  openExternalLink,
+  parseTicketDate,
   phoneOf,
   ratingOf,
   respFingerprint,
@@ -851,6 +861,8 @@ interface FormResponseNotificationModalProps {
   respMap: RespColMap;
   statuses: Record<string, TicketStatus>;
   sent: Record<string, string>;
+  autoMarkResponded?: boolean;
+  onToggleAutoMark?: (next: boolean) => void;
   onMarkSeenAndClose: () => void;
   onRemindLater: () => void;
   onGoToRespTab: () => void;
@@ -866,6 +878,8 @@ export const FormResponseNotificationModal: React.FC<FormResponseNotificationMod
   respMap,
   statuses,
   sent,
+  autoMarkResponded = true,
+  onToggleAutoMark,
   onMarkSeenAndClose,
   onRemindLater,
   onGoToRespTab,
@@ -1081,13 +1095,26 @@ export const FormResponseNotificationModal: React.FC<FormResponseNotificationMod
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
-          <button
-            type="button"
-            onClick={onRemindLater}
-            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
-          >
-            Ingatkan nanti
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={onRemindLater}
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+            >
+              Ingatkan nanti
+            </button>
+            {onToggleAutoMark && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-[var(--muted)] hover:text-[var(--text)]">
+                <input
+                  type="checkbox"
+                  checked={autoMarkResponded}
+                  onChange={(e) => onToggleAutoMark(e.target.checked)}
+                  className="rounded border-[var(--border)] text-[var(--accent)] focus:ring-[var(--accent)]"
+                />
+                <span>Auto-ubah ke Dibalas saat form terisi</span>
+              </label>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -1104,6 +1131,744 @@ export const FormResponseNotificationModal: React.FC<FormResponseNotificationMod
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               Tandai Sudah Dibaca
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ===== 9. Call Result Quick Logger Modal ===== */
+const CALL_OUTCOME_PRESETS: Array<{
+  id: string;
+  label: string;
+  suggestedStatus: TicketStatus | null;
+  defaultNote: string;
+  openFormSuggested?: boolean;
+}> = [
+  {
+    id: 'promised',
+    label: 'Terhubung – Janji Isi Form',
+    suggestedStatus: 'Dikirim',
+    defaultNote: 'Dihubungi via telepon — distributor bersedia & berjanji mengisi form evaluasi CSAT.',
+  },
+  {
+    id: 'assisted',
+    label: 'Terhubung – Dibantu Isi Form',
+    suggestedStatus: 'Dibalas',
+    defaultNote: 'Dihubungi via telepon & dibantu pengisian form evaluasi CSAT secara langsung.',
+    openFormSuggested: true,
+  },
+  {
+    id: 'resolved',
+    label: 'Terhubung – Selesai Dijelaskan',
+    suggestedStatus: 'Selesai',
+    defaultNote: 'Dihubungi via telepon — penjelasan kendala selesai disampaikan & diterima baik.',
+  },
+  {
+    id: 'no_answer',
+    label: 'Tidak Diangkat / Sibuk',
+    suggestedStatus: null,
+    defaultNote: 'Dihubungi via telepon — belum terhubung / tidak diangkat.',
+  },
+  {
+    id: 'invalid',
+    label: 'Nomor Tidak Aktif / Salah Sambung',
+    suggestedStatus: null,
+    defaultNote: 'Dihubungi via telepon — nomor tidak aktif / perlu verifikasi nomor penerima.',
+  },
+];
+
+interface CallResultModalProps {
+  row: TicketRow | null;
+  phone: string;
+  reqName: string;
+  currentStatus: TicketStatus;
+  currentNote: string;
+  onClose: () => void;
+  onSaveResult: (payload: {
+    outcomeLabel: string;
+    noteText: string;
+    appendNote: boolean;
+    nextStatus: TicketStatus | null;
+    openFormAfter: boolean;
+  }) => void;
+}
+
+export const CallResultModal: React.FC<CallResultModalProps> = ({
+  row,
+  phone,
+  reqName,
+  currentStatus,
+  currentNote,
+  onClose,
+  onSaveResult,
+}) => {
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('promised');
+  const [noteText, setNoteText] = useState<string>(CALL_OUTCOME_PRESETS[0].defaultNote);
+  const [nextStatus, setNextStatus] = useState<TicketStatus | ''>('Dikirim');
+  const [appendNote, setAppendNote] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (!row) return;
+    const first = CALL_OUTCOME_PRESETS[0];
+    setSelectedPresetId(first.id);
+    setNoteText(first.defaultNote);
+    setNextStatus(
+      currentStatus === 'Belum' ? 'Dikirim' : ''
+    );
+    setAppendNote(true);
+  }, [row, currentStatus]);
+
+  useEffect(() => {
+    if (!row) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [row, onClose]);
+
+  if (!row) return null;
+
+  const activePreset =
+    CALL_OUTCOME_PRESETS.find((p) => p.id === selectedPresetId) || CALL_OUTCOME_PRESETS[0];
+
+  const handleSelectPreset = (preset: (typeof CALL_OUTCOME_PRESETS)[number]) => {
+    setSelectedPresetId(preset.id);
+    setNoteText(preset.defaultNote);
+    if (preset.suggestedStatus) {
+      if (currentStatus === 'Selesai' && preset.suggestedStatus !== 'Selesai') {
+        setNextStatus('');
+      } else {
+        setNextStatus(preset.suggestedStatus);
+      }
+    } else {
+      setNextStatus('');
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Catat Hasil Panggilan Telepon"
+        className="w-full max-w-lg overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <PhoneCall className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-[var(--text)]">
+                Catat Hasil Panggilan · {row['Ticket No']}
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                Ka {reqName} · +{phone} · {row['Client Code']} ({row['Client Name']})
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup modal hasil call"
+            className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4 p-5">
+          <div>
+            <div className="mb-2 text-xs font-semibold text-[var(--text)]">
+              Pilih Hasil Panggilan
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {CALL_OUTCOME_PRESETS.map((preset) => {
+                const selected = preset.id === selectedPresetId;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleSelectPreset(preset)}
+                    className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                      selected
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)] hover:border-[var(--accent)]/60'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text)]">
+              Catatan Hasil Panggilan
+            </label>
+            <textarea
+              rows={3}
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              placeholder="Tulis detail percakapan atau kendala yang disampaikan distributor…"
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs leading-relaxed text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
+            />
+            {currentNote.trim() && (
+              <label className="mt-1.5 inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                <input
+                  type="checkbox"
+                  checked={appendNote}
+                  onChange={(e) => setAppendNote(e.target.checked)}
+                  className="rounded border-[var(--border)] text-[var(--accent)] focus:ring-[var(--accent)]"
+                />
+                <span>Tambahkan di bawah catatan lama (tidak menimpa catatan sebelumnya)</span>
+              </label>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5">
+            <div className="text-xs">
+              <div className="font-semibold text-[var(--text)]">Perbarui Status Tiket</div>
+              <div className="text-[11px] text-[var(--muted)]">
+                Status saat ini: <strong className="text-[var(--text)]">{currentStatus}</strong>
+              </div>
+            </div>
+            <select
+              value={nextStatus}
+              onChange={(e) => setNextStatus(e.target.value as TicketStatus | '')}
+              aria-label="Ubah status setelah call"
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+            >
+              <option value="">Biarkan tetap ({currentStatus})</option>
+              {STATUSES.map((st) => (
+                <option key={st} value={st}>
+                  Ubah ke {st}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            Lewati
+          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onSaveResult({
+                  outcomeLabel: activePreset.label,
+                  noteText,
+                  appendNote,
+                  nextStatus: nextStatus || null,
+                  openFormAfter: true,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/60 bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+            >
+              <ClipboardList className="h-3.5 w-3.5" />
+              Simpan &amp; Buka Form
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onSaveResult({
+                  outcomeLabel: activePreset.label,
+                  noteText,
+                  appendNote,
+                  nextStatus: nextStatus || null,
+                  openFormAfter: false,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            >
+              <Save className="h-3.5 w-3.5" />
+              Simpan Hasil Call
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ===== 10. Pre-filled Embedded Google Form Modal ===== */
+interface FormEmbedModalProps {
+  row: TicketRow | null;
+  hasResponded: boolean;
+  isLoadingSheet: boolean;
+  onRefreshResponses: () => void;
+  onClose: () => void;
+}
+
+export const FormEmbedModal: React.FC<FormEmbedModalProps> = ({
+  row,
+  hasResponded,
+  isLoadingSheet,
+  onRefreshResponses,
+  onClose,
+}) => {
+  useEffect(() => {
+    if (!row) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [row, onClose]);
+
+  if (!row) return null;
+
+  const embedUrl = buildPrefilledFormUrl(row, true);
+  const externalUrl = buildPrefilledFormUrl(row, false);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 sm:p-5 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Isi Google Form Evaluasi CSAT"
+        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3.5">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-bold text-[var(--text)]">
+                Google Form Evaluasi CSAT · {row['Ticket No']}
+              </h2>
+              {hasResponded && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-[var(--success-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--success)]">
+                  <CheckCircle2 className="h-3 w-3" />
+                  Sudah ada respons tercatat
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--muted)]">
+              Pre-fill otomatis: <strong className="text-[var(--text)]">{row['Client Code']}</strong>{' '}
+              – {row['Client Name']}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onRefreshResponses}
+              disabled={isLoadingSheet}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isLoadingSheet ? 'animate-spin' : ''}`} />
+              Muat Ulang Respons
+            </button>
+            <button
+              type="button"
+              onClick={() => openExternalLink(externalUrl)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Buka di Tab Baru
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup form"
+              className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-2 text-[11px] text-[var(--muted)]">
+          Kode &amp; Nama Distributor sudah terisi otomatis pada formulir di bawah (cocok untuk pengisian langsung saat menelepon distributor). Jika form meminta login Google dan halaman di bawah tampak kosong, klik <strong className="text-[var(--text)]">Buka di Tab Baru</strong>.
+        </div>
+
+        <div className="flex-1 overflow-hidden bg-white">
+          <iframe
+            src={embedUrl}
+            title={`Google Form CSAT ${row['Ticket No']}`}
+            className="h-[68vh] w-full border-0"
+          />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ===== 11. Distributor Repeat Case Modal ===== */
+interface RepeatCaseModalProps {
+  data: { clientCode: string; clientName: string; tickets: TicketRow[] } | null;
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  notes: Record<string, string>;
+  names: Record<string, string>;
+  resp: FormResponse[];
+  respMap: RespColMap;
+  slaHoursThreshold: number;
+  onFilterClient: (clientCode: string) => void;
+  onOpenHistory: (row: TicketRow) => void;
+  onOpenRespDetail: (item: FormResponse) => void;
+  onClose: () => void;
+}
+
+export const RepeatCaseModal: React.FC<RepeatCaseModalProps> = ({
+  data,
+  statuses,
+  sent,
+  notes,
+  names,
+  resp,
+  respMap,
+  slaHoursThreshold,
+  onFilterClient,
+  onOpenHistory,
+  onOpenRespDetail,
+  onClose,
+}) => {
+  useEffect(() => {
+    if (!data) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [data, onClose]);
+
+  if (!data) return null;
+
+  const sortedTickets = data.tickets.slice().sort((a, b) => {
+    const da = parseTicketDate(a['Date'])?.getTime() || 0;
+    const db = parseTicketDate(b['Date'])?.getTime() || 0;
+    return db - da;
+  });
+
+  const ratedNums = sortedTickets
+    .map((t) => ratingOf(t))
+    .filter((n): n is number => n !== null);
+  const lowCount = ratedNums.filter((n) => n <= 2).length;
+  const avgStr = ratedNums.length
+    ? (ratedNums.reduce((s, n) => s + n, 0) / ratedNums.length).toFixed(2)
+    : '–';
+  const filledCount = sortedTickets.filter((t) => findMatches(t, resp, respMap).length > 0).length;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Riwayat Kasus Berulang Distributor"
+        className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--warning-soft)] text-[var(--warning)]">
+              <Repeat className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[var(--text)]">
+                Kasus Berulang · {data.clientCode}
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">{data.clientName || 'Distributor'}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup modal repeat case"
+            className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3 sm:grid-cols-4">
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+            <div className="text-[11px] text-[var(--muted)]">Total Tiket</div>
+            <div className="font-mono-num text-base font-bold text-[var(--text)]">
+              {sortedTickets.length}
+            </div>
+          </div>
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+            <div className="text-[11px] text-[var(--muted)]">Rating ≤ 2</div>
+            <div className="font-mono-num text-base font-bold text-[var(--danger)]">
+              {lowCount}
+            </div>
+          </div>
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+            <div className="text-[11px] text-[var(--muted)]">Rata-rata CSAT</div>
+            <div className="font-mono-num text-base font-bold text-[var(--accent)]">{avgStr}</div>
+          </div>
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+            <div className="text-[11px] text-[var(--muted)]">Isi Form</div>
+            <div className="font-mono-num text-base font-bold text-[var(--success)]">
+              {filledCount}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex-1 space-y-2.5 overflow-y-auto p-5">
+          {sortedTickets.map((t) => {
+            const k = t['Ticket No'];
+            const st = statusOf(t, statuses, sent);
+            const n = ratingOf(t);
+            const sla = getTicketSlaInfo(t, statuses, sent, slaHoursThreshold);
+            const matches = findMatches(t, resp, respMap);
+            const note = notes[k] || '';
+
+            return (
+              <div
+                key={k}
+                className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 space-y-2"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono-num text-xs font-bold text-[var(--text)]">{k}</span>
+                    <span className="font-mono-num text-[11px] text-[var(--muted)]">
+                      {t['Date']}
+                    </span>
+                    {n !== null && (
+                      <span
+                        className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono-num text-[11px] font-bold ${
+                          n <= 2
+                            ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                            : n === 3
+                              ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                              : 'bg-[var(--success-soft)] text-[var(--success)]'
+                        }`}
+                      >
+                        {n}
+                        <Star className="h-3 w-3 fill-current" />
+                      </span>
+                    )}
+                    <span
+                      className={`rounded px-2 py-0.5 text-[11px] font-bold ${
+                        st === 'Belum'
+                          ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                          : 'bg-[var(--success-soft)] text-[var(--success)]'
+                      }`}
+                    >
+                      {st}
+                    </span>
+                    {sla.breached && (
+                      <span className="rounded bg-[var(--danger-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--danger)]">
+                        Lewat SLA · {sla.elapsedLabel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {matches.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenRespDetail(matches[0]);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--success)]/40 bg-[var(--success-soft)] px-2 py-1 text-[11px] font-semibold text-[var(--success)] hover:opacity-90"
+                      >
+                        <CheckCircle2 className="h-3 w-3" />
+                        Form Terisi
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenHistory(t);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-medium text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    >
+                      <History className="h-3 w-3" />
+                      Riwayat
+                    </button>
+                  </div>
+                </div>
+
+                <div className="text-[11px] text-[var(--muted)]">
+                  Requestor: <strong className="text-[var(--text)]">{nameOf(t, names)}</strong> ·
+                  Agent L1: <strong className="text-[var(--text)]">{t['Resolver'] || '–'}</strong>
+                </div>
+
+                {t['CSAT Answer'] && (
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text)]">
+                    “{t['CSAT Answer']}”
+                  </div>
+                )}
+
+                {note.trim() && (
+                  <div className="text-[11px] text-[var(--muted)]">
+                    <span className="font-semibold text-[var(--text)]">Catatan tim:</span> {note}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
+          <button
+            type="button"
+            onClick={() => {
+              onFilterClient(data.clientCode);
+              onClose();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/60 bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+          >
+            Filter Tabel ke {data.clientCode}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+          >
+            Tutup
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ===== 12. Daily WhatsApp Digest Modal ===== */
+interface DailyDigestModalProps {
+  open: boolean;
+  buildDigest: () => string;
+  onNotify: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
+  onClose: () => void;
+}
+
+export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
+  open,
+  buildDigest,
+  onNotify,
+  onClose,
+}) => {
+  const [text, setText] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setText(buildDigest());
+    }
+  }, [open, buildDigest]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onNotify('Rekap harian disalin ke clipboard — siap ditempel ke grup WA Leader', 'success');
+    } catch {
+      onNotify('Gagal menyalin otomatis, silakan salin manual dari kotak teks', 'warning');
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Rekap Harian WhatsApp Leader"
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Share2 className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[var(--text)]">
+                Rekap Harian Siap Kirim ke WhatsApp
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                Ringkasan skor CSAT, progres tindak lanjut, lewat SLA, dan topik keluhan teratas.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup modal rekap harian"
+            className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-2.5 overflow-y-auto p-5">
+          <div className="flex items-center justify-between text-xs text-[var(--muted)]">
+            <span>Anda dapat menyunting teks sebelum menyalin atau mengirim ke grup WA.</span>
+            <span className="font-mono-num">{text.length} karakter</span>
+          </div>
+          <textarea
+            rows={15}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            aria-label="Teks rekap harian WhatsApp"
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 font-mono-num text-xs leading-relaxed text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
+          <button
+            type="button"
+            onClick={() => setText(buildDigest())}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Muat Ulang Ringkasan
+          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Salin Rekap
+            </button>
+            <button
+              type="button"
+              onClick={() => openExternalLink(`https://wa.me/?text=${encodeURIComponent(text)}`)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Kirim ke WhatsApp
             </button>
           </div>
         </div>

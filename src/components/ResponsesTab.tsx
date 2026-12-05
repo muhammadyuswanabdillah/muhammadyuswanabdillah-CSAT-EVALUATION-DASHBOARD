@@ -29,6 +29,8 @@ interface ResponsesTabProps {
   respUrl: string;
   respStatusMsg: string;
   isLoadingSheet: boolean;
+  autoMarkResponded: boolean;
+  onToggleAutoMarkResponded: (next: boolean) => void;
   onChangeRespUrl: (url: string) => void;
   onLoadSheet: (urlOverride?: string) => void;
   onUploadRespFile: (file: File) => void;
@@ -43,6 +45,8 @@ export const ResponsesTab: React.FC<ResponsesTabProps> = ({
   respUrl,
   respStatusMsg,
   isLoadingSheet,
+  autoMarkResponded,
+  onToggleAutoMarkResponded,
   onChangeRespUrl,
   onLoadSheet,
   onUploadRespFile,
@@ -241,9 +245,22 @@ export const ResponsesTab: React.FC<ResponsesTabProps> = ({
             }}
           />
         </div>
-        {respStatusMsg && (
-          <div className="text-xs text-[var(--muted)]">{respStatusMsg}</div>
-        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--text)]">
+            <input
+              type="checkbox"
+              checked={autoMarkResponded}
+              onChange={(e) => onToggleAutoMarkResponded(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-[var(--border)] text-[var(--accent)] focus:ring-[var(--accent)]"
+            />
+            <span>
+              Otomatis ubah status tiket ke <strong>Dibalas</strong> saat respons Google Form cocok
+            </span>
+          </label>
+          {respStatusMsg && (
+            <div className="text-xs text-[var(--muted)]">{respStatusMsg}</div>
+          )}
+        </div>
       </div>
 
       {/* Stages breakdown */}

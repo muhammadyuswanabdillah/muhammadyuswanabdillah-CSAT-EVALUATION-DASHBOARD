@@ -57,9 +57,22 @@ const GUIDE_SECTIONS = [
         <strong>Kirim berurutan</strong>.
       </>,
       <>
-        <strong>Tombol Call</strong>: terletak tepat di atas tombol <strong>Kirim WA</strong> /{' '}
-        <strong>Follow-up WA</strong> untuk menghubungi nomor distributor langsung lewat dialer
-        telepon (<code>tel:</code>) dan otomatis mencatat jejak panggilan ke riwayat tiket.
+        <strong>Tombol Call &amp; Catat Hasil Panggilan</strong>: klik <strong>Call</strong> untuk
+        menghubungi nomor distributor lewat dialer telepon (<code>tel:</code>), lalu pilih hasil
+        panggilan cepat (seperti <em>Janji Isi Form</em>, <em>Dibantu Isi Form</em>,{' '}
+        <em>Selesai Dijelaskan</em>, atau <em>Tidak Diangkat</em>) guna memperbarui catatan,
+        status, dan riwayat aktivitas tiket sekaligus membuka form bila diperlukan.
+      </>,
+      <>
+        <strong>Isi Form Langsung (Pre-fill Otomatis)</strong>: klik tombol{' '}
+        <strong>Isi Form</strong> pada baris tiket untuk membuka Google Form evaluasi langsung di
+        dalam dashboard dengan <em>Kode Distributor</em> dan <em>Nama Distributor</em> terisi
+        otomatis—ideal saat memandu distributor via telepon.
+      </>,
+      <>
+        <strong>Penanda Kasus Berulang (Repeat Case)</strong>: bila satu distributor memiliki
+        lebih dari satu tiket di dataset aktif, lencana <strong>Repeat Case · Nx</strong> muncul di
+        bawah nama distributor; klik untuk meninjau riwayat seluruh kasus dan filter cepat.
       </>,
       <>
         <strong>Kirim WA, Follow-up WA &amp; Reminder WA</strong>: gunakan <strong>Kirim WA</strong>{' '}
@@ -75,6 +88,11 @@ const GUIDE_SECTIONS = [
       <>
         <strong>Lihat/Edit &amp; Kirim berurutan</strong>: pratinjau dan ubah teks pesan atau nomor
         satu tiket sebelum dikirim, atau jalankan antrean kirim satu per satu sesuai filter aktif.
+      </>,
+      <>
+        <strong>Rekap Harian WA Leader</strong>: klik tombol <strong>Rekap Harian WA</strong> di
+        toolbar tabel untuk menyusun ringkasan skor CSAT, progres tindak lanjut, tiket lewat SLA,
+        topik keluhan teratas, dan daftar prioritas siap salin atau kirim langsung ke grup WhatsApp.
       </>,
       <>
         <strong>Riwayat Aktivitas &amp; SLA</strong>: buka ikon riwayat pada setiap baris tiket
@@ -125,9 +143,11 @@ const GUIDE_SECTIONS = [
         secara langsung.
       </>,
       <>
-        <strong>Notifikasi Popup Respons Baru</strong>: setiap ada pengisian Google Form baru yang
-        terdeteksi, popup notifikasi dan penanda angka pada tombol <strong>Respons</strong> akan
-        muncul otomatis agar tim bisa langsung meninjau respons terkait.
+        <strong>Notifikasi &amp; Auto-Update Status Dibalas</strong>: setiap ada pengisian Google
+        Form baru yang terdeteksi, popup notifikasi muncul otomatis dan tiket berstatus{' '}
+        <em>Belum</em> atau <em>Dikirim</em> yang cocok dengan respons form dapat langsung berubah
+        menjadi <strong>Dibalas</strong> secara otomatis (dapat diatur lewat centang{' '}
+        <em>Otomatis ubah status tiket ke Dibalas</em>).
       </>,
       <>
         <strong>Pencocokan Cerdas</strong>: bila respons memiliki kolom <strong>Ticket No</strong>,

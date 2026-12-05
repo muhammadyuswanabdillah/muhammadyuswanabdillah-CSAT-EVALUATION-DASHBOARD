@@ -76,6 +76,7 @@ import type {
 } from './types/csat';
 import {
   applyBackup,
+  buildDailyDigestText,
   buildEmailParts,
   buildFollowupMessage,
   buildMessage,
@@ -119,10 +120,14 @@ import { PhonesTab } from './components/PhonesTab';
 import { GuideTab } from './components/GuideTab';
 import { UpdateLogTab } from './components/UpdateLogTab';
 import {
+  CallResultModal,
   ConfirmDialog,
+  DailyDigestModal,
+  FormEmbedModal,
   FormResponseNotificationModal,
   PresentationModal,
   PreviewQueueModal,
+  RepeatCaseModal,
   ResponseDetailModal,
   StorageModal,
   TicketHistoryModal,
@@ -549,6 +554,13 @@ export default function App() {
     seenRespKeysRef.current = seenRespKeys;
   }, [seenRespKeys]);
   const [respNotifOpen, setRespNotifOpen] = useState(false);
+  const [autoMarkResponded, setAutoMarkResponded] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.AUTO_MARK_RESP) !== '0';
+    } catch {
+      return true;
+    }
+  });
 
   const unseenRespSet = useMemo(() => {
     const seen = new Set(seenRespKeys);
@@ -570,6 +582,17 @@ export default function App() {
   } | null>(null);
   const [detailResp, setDetailResp] = useState<FormResponse | null>(null);
   const [historyRow, setHistoryRow] = useState<TicketRow | null>(null);
+  const [callResultTarget, setCallResultTarget] = useState<{
+    row: TicketRow;
+    phone: string;
+  } | null>(null);
+  const [formEmbedRow, setFormEmbedRow] = useState<TicketRow | null>(null);
+  const [repeatCaseData, setRepeatCaseData] = useState<{
+    clientCode: string;
+    clientName: string;
+    tickets: TicketRow[];
+  } | null>(null);
+  const [dailyDigestOpen, setDailyDigestOpen] = useState(false);
   const [storageOpen, setStorageOpen] = useState(false);
   const [presentOpen, setPresentOpen] = useState(false);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
@@ -2581,14 +2604,68 @@ export default function App() {
     a.click();
     a.remove();
 
-    const k = r['Ticket No'];
     const reqName = nameOf(r, names);
     notify(`Memanggil +${ph} (Ka ${reqName})`, 'info');
+    setCallResultTarget({ row: r, phone: ph });
+  };
 
-    const entry = buildActivityEntry(
-      'phone_call',
-      `Panggilan telepon dimulai ke +${ph} (Ka ${reqName})`
-    );
+  const handleSaveCallResult = (payload: {
+    outcomeLabel: string;
+    noteText: string;
+    appendNote: boolean;
+    nextStatus: TicketStatus | null;
+    openFormAfter: boolean;
+  }) => {
+    if (!callResultTarget) return;
+    const { row, phone } = callResultTarget;
+    const k = row['Ticket No'];
+    const reqName = nameOf(row, names);
+    const cleanNote = payload.noteText.trim();
+
+    let nextNoteVal = notes[k] || '';
+    if (cleanNote) {
+      const existing = nextNoteVal.trim();
+      nextNoteVal =
+        payload.appendNote && existing ? `${existing}\n${cleanNote}` : cleanNote;
+      const nextNotes = { ...notes, [k]: nextNoteVal };
+      setNotes(nextNotes);
+      writeJSON(STORAGE_KEYS.NOTE, nextNotes);
+    }
+
+    const prevStatus = statusOf(row, statuses, sent);
+    let finalStatus = prevStatus;
+    let nextSentVal = sent[k] || '';
+    let nextViaVal: '' | 'email' = via[k] === 'email' ? 'email' : '';
+
+    if (payload.nextStatus && payload.nextStatus !== prevStatus) {
+      finalStatus = payload.nextStatus;
+      const nextStatuses = { ...statuses, [k]: payload.nextStatus };
+      setStatuses(nextStatuses);
+      writeJSON(STORAGE_KEYS.STATUS, nextStatuses);
+      if (payload.nextStatus === 'Belum') {
+        const nextSent = { ...sent };
+        delete nextSent[k];
+        setSent(nextSent);
+        writeJSON(STORAGE_KEYS.SENT, nextSent);
+        nextSentVal = '';
+        if (via[k]) {
+          const nextVia = { ...via };
+          delete nextVia[k];
+          setVia(nextVia);
+          writeJSON(STORAGE_KEYS.VIA, nextVia);
+        }
+        nextViaVal = '';
+      }
+    }
+
+    const detailParts = [`Panggilan ke +${phone} (Ka ${reqName}) — ${payload.outcomeLabel}`];
+    if (finalStatus !== prevStatus) {
+      detailParts.push(`status: "${prevStatus}" → "${finalStatus}"`);
+    }
+    if (cleanNote) {
+      detailParts.push(`catatan: "${cleanNote}"`);
+    }
+    const entry = buildActivityEntry('phone_call', detailParts.join(' · '));
     const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
     appendHistoryBatch([
       {
@@ -2600,10 +2677,95 @@ export default function App() {
     ]);
     pushTicketsToCloud([
       buildTicketSyncPayload(k, {
+        status: finalStatus,
+        note: nextNoteVal,
+        sentAt: nextSentVal,
+        via: nextViaVal,
         history: nextHist,
       }),
     ]);
+
+    setCallResultTarget(null);
+    notify(`Hasil panggilan ${k} disimpan`, 'success');
+    if (payload.openFormAfter) {
+      setFormEmbedRow(row);
+    }
   };
+
+  const handleToggleAutoMarkResponded = useCallback((next: boolean) => {
+    setAutoMarkResponded(next);
+    try {
+      localStorage.setItem(STORAGE_KEYS.AUTO_MARK_RESP, next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!autoMarkResponded || !resp.length || !rows.length) return;
+    const matchedRows = rows.filter((r) => {
+      const st = statusOf(r, statuses, sent);
+      if (st !== 'Belum' && st !== 'Dikirim') return false;
+      return findMatches(r, resp, respMap, rows).length > 0;
+    });
+    if (!matchedRows.length) return;
+
+    const nextStatuses = { ...statuses };
+    const at = formatActivityTime();
+    const logs: Array<{
+      ticketNo: string;
+      type: TicketActivityType;
+      detail: string;
+      entry: TicketActivityEntry;
+    }> = [];
+    const syncItems: TicketSyncInput[] = [];
+
+    matchedRows.forEach((r, idx) => {
+      const k = r['Ticket No'];
+      const prevSt = statusOf(r, statuses, sent);
+      nextStatuses[k] = 'Dibalas';
+      const entry = buildActivityEntry(
+        'status_changed',
+        `Status otomatis diubah "${prevSt}" → "Dibalas" (respons Google Form masuk)`,
+        idx,
+        at
+      );
+      logs.push({
+        ticketNo: k,
+        type: 'status_changed',
+        detail: entry.detail,
+        entry,
+      });
+      syncItems.push(
+        buildTicketSyncPayload(k, {
+          status: 'Dibalas',
+          history: [entry, ...(history[k] || [])].slice(0, 50),
+        })
+      );
+    });
+
+    setStatuses(nextStatuses);
+    writeJSON(STORAGE_KEYS.STATUS, nextStatuses);
+    appendHistoryBatch(logs);
+    pushTicketsToCloud(syncItems);
+    notify(
+      `${matchedRows.length} tiket otomatis diubah ke "Dibalas" dari respons Google Form`,
+      'success'
+    );
+  }, [
+    autoMarkResponded,
+    resp,
+    rows,
+    respMap,
+    statuses,
+    sent,
+    history,
+    buildActivityEntry,
+    appendHistoryBatch,
+    buildTicketSyncPayload,
+    pushTicketsToCloud,
+    notify,
+  ]);
 
   const openEmail = (idx: number) => {
     const r = rows[idx];
@@ -4405,6 +4567,11 @@ export default function App() {
                 onStartQueue={(indices) => handleStartQueue(indices, 'initial')}
                 onStartFollowupQueue={(indices) => handleStartQueue(indices, 'followup')}
                 onOpenRespDetail={setDetailResp}
+                onOpenFormModal={setFormEmbedRow}
+                onOpenRepeatCase={(clientCode, clientName, tickets) =>
+                  setRepeatCaseData({ clientCode, clientName, tickets })
+                }
+                onOpenDailyDigest={() => setDailyDigestOpen(true)}
               />
             )}
 
@@ -4452,6 +4619,8 @@ export default function App() {
                 respUrl={respUrl}
                 respStatusMsg={respStatusMsg}
                 isLoadingSheet={isLoadingSheet}
+                autoMarkResponded={autoMarkResponded}
+                onToggleAutoMarkResponded={handleToggleAutoMarkResponded}
                 onChangeRespUrl={(u) => {
                   setRespUrl(u);
                   if (cloudUser && activeWorkspaceId && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
@@ -4615,6 +4784,8 @@ export default function App() {
         respMap={respMap}
         statuses={statuses}
         sent={sent}
+        autoMarkResponded={autoMarkResponded}
+        onToggleAutoMark={handleToggleAutoMarkResponded}
         onMarkSeenAndClose={markAllCurrentRespSeen}
         onRemindLater={() => setRespNotifOpen(false)}
         onGoToRespTab={() => {
@@ -4625,6 +4796,82 @@ export default function App() {
         onMarkTicketsStatus={(tickets, newStatus) => {
           handleBulkStatusChange(tickets, newStatus);
         }}
+      />
+
+      <CallResultModal
+        row={callResultTarget?.row || null}
+        phone={callResultTarget?.phone || ''}
+        reqName={callResultTarget ? nameOf(callResultTarget.row, names) : ''}
+        currentStatus={
+          callResultTarget ? statusOf(callResultTarget.row, statuses, sent) : 'Belum'
+        }
+        currentNote={
+          callResultTarget ? notes[callResultTarget.row['Ticket No']] || '' : ''
+        }
+        onClose={() => {
+          if (callResultTarget) {
+            const k = callResultTarget.row['Ticket No'];
+            const reqName = nameOf(callResultTarget.row, names);
+            const entry = buildActivityEntry(
+              'phone_call',
+              `Panggilan telepon dimulai ke +${callResultTarget.phone} (Ka ${reqName})`
+            );
+            const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
+            appendHistoryBatch([
+              { ticketNo: k, type: 'phone_call', detail: entry.detail, entry },
+            ]);
+            pushTicketsToCloud([buildTicketSyncPayload(k, { history: nextHist })]);
+          }
+          setCallResultTarget(null);
+        }}
+        onSaveResult={handleSaveCallResult}
+      />
+
+      <FormEmbedModal
+        row={formEmbedRow}
+        hasResponded={
+          formEmbedRow ? findMatches(formEmbedRow, resp, respMap, rows).length > 0 : false
+        }
+        isLoadingSheet={isLoadingSheet}
+        onRefreshResponses={() => loadFromSheet(respUrl, { manual: true })}
+        onClose={() => setFormEmbedRow(null)}
+      />
+
+      <RepeatCaseModal
+        data={repeatCaseData}
+        statuses={statuses}
+        sent={sent}
+        notes={notes}
+        names={names}
+        resp={resp}
+        respMap={respMap}
+        slaHoursThreshold={slaHoursThreshold}
+        onFilterClient={(code) => {
+          setTicketSearch(code);
+          setDebouncedTicketSearch(code.toLowerCase());
+        }}
+        onOpenHistory={setHistoryRow}
+        onOpenRespDetail={setDetailResp}
+        onClose={() => setRepeatCaseData(null)}
+      />
+
+      <DailyDigestModal
+        open={dailyDigestOpen}
+        buildDigest={() =>
+          buildDailyDigestText({
+            rows,
+            sourceName,
+            statuses,
+            sent,
+            resp,
+            respMap,
+            target,
+            fuDaysThreshold,
+            slaHoursThreshold,
+          })
+        }
+        onNotify={notify}
+        onClose={() => setDailyDigestOpen(false)}
       />
 
       <ResponseDetailModal
