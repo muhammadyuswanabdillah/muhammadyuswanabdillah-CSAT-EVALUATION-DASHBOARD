@@ -16,6 +16,7 @@ import type {
   DateRange,
   EmailTemplateSettings,
   FormResponse,
+  PeriodSnapshot,
   RespColMap,
   SortKey,
   TemplateRatings,
@@ -157,28 +158,144 @@ export interface TicketSlaInfo {
   breached: boolean;
   elapsedHours: number | null;
   elapsedLabel: string;
+  workingHoursOnly: boolean;
+}
+
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const WIB_OFFSET_MS = 7 * HOUR_MS;
+
+function getNowWibPseudoUtcMs(): number {
+  const wib = new Date(Date.now() + WIB_OFFSET_MS);
+  return Date.UTC(
+    wib.getUTCFullYear(),
+    wib.getUTCMonth(),
+    wib.getUTCDate(),
+    wib.getUTCHours(),
+    wib.getUTCMinutes()
+  );
+}
+
+function calcWorkingHoursMsWib(startWibMs: number, endWibMs: number): number {
+  if (endWibMs <= startWibMs) return 0;
+  const startDay = Math.floor(startWibMs / DAY_MS);
+  const endDay = Math.floor(endWibMs / DAY_MS);
+
+  let totalMs = 0;
+  const addDayOverlap = (dayIdx: number) => {
+    const dayStartMs = dayIdx * DAY_MS;
+    const dow = new Date(dayStartMs).getUTCDay(); // 0 = Sun, 1..6 = Mon..Sat
+    if (dow === 0) return;
+    const workStart = dayStartMs + 8 * HOUR_MS;
+    const workEnd = dayStartMs + 20 * HOUR_MS;
+    const overlapStart = Math.max(startWibMs, workStart);
+    const overlapEnd = Math.min(endWibMs, workEnd);
+    if (overlapEnd > overlapStart) {
+      totalMs += overlapEnd - overlapStart;
+    }
+  };
+
+  addDayOverlap(startDay);
+  if (endDay > startDay) {
+    const fullMidDays = endDay - startDay - 1;
+    const fullWeeks = fullMidDays >= 7 ? Math.floor(fullMidDays / 7) : 0;
+    if (fullWeeks > 0) {
+      totalMs += fullWeeks * 6 * 12 * HOUR_MS;
+    }
+    const resumeDay = startDay + 1 + fullWeeks * 7;
+    for (let dayIdx = resumeDay; dayIdx <= endDay; dayIdx++) {
+      addDayOverlap(dayIdx);
+    }
+  }
+  return totalMs;
 }
 
 export function getTicketSlaInfo(
   r: TicketRow,
   statuses: Record<string, TicketStatus>,
   sent: Record<string, string>,
-  slaHoursThreshold = 24
+  slaHoursThreshold = 24,
+  workingHoursOnly = true
 ): TicketSlaInfo {
   const n = ratingOf(r);
   const isLowRating = n !== null && n <= 2;
   const isPending = statusOf(r, statuses, sent) === 'Belum';
   const refDate = parseTicketDate(r['Latest Activity Date']) || parseTicketDate(r['Date']);
   if (!refDate) {
-    return { isLowRating, isPending, breached: false, elapsedHours: null, elapsedLabel: '' };
+    return {
+      isLowRating,
+      isPending,
+      breached: false,
+      elapsedHours: null,
+      elapsedLabel: '',
+      workingHoursOnly,
+    };
   }
-  const diffMs = Date.now() - refDate.getTime();
-  const elapsedHours = diffMs > 0 ? Math.floor(diffMs / 36e5) : 0;
+  const startWibMs = Date.UTC(
+    refDate.getFullYear(),
+    refDate.getMonth(),
+    refDate.getDate(),
+    refDate.getHours(),
+    refDate.getMinutes()
+  );
+  const endWibMs = getNowWibPseudoUtcMs();
+  const diffMs = workingHoursOnly
+    ? calcWorkingHoursMsWib(startWibMs, endWibMs)
+    : Math.max(0, endWibMs - startWibMs);
+  const elapsedHours = diffMs > 0 ? Math.floor(diffMs / HOUR_MS) : 0;
   const threshold = Math.max(1, slaHoursThreshold || 24);
   const breached = isLowRating && isPending && elapsedHours >= threshold;
-  const elapsedLabel =
-    elapsedHours >= 48 ? `${Math.floor(elapsedHours / 24)} hari` : `${elapsedHours} jam`;
-  return { isLowRating, isPending, breached, elapsedHours, elapsedLabel };
+  const elapsedLabel = workingHoursOnly
+    ? `${elapsedHours} jam kerja`
+    : elapsedHours >= 48
+      ? `${Math.floor(elapsedHours / 24)} hari`
+      : `${elapsedHours} jam`;
+  return { isLowRating, isPending, breached, elapsedHours, elapsedLabel, workingHoursOnly };
+}
+
+export interface FollowUpDueStatus {
+  dueStr: string;
+  label: string;
+  isDueOrOverdue: boolean;
+  isOverdue: boolean;
+  isToday: boolean;
+}
+
+export function parseFollowUpDueStatus(dueStr?: string): FollowUpDueStatus | null {
+  const clean = String(dueStr || '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(clean);
+  if (!m) return null;
+
+  const datePart = `${m[1]}-${m[2]}-${m[3]}`;
+  const timePart = m[4] && m[5] ? `${m[4]}:${m[5]}` : '';
+
+  const nowWib = new Date(Date.now() + WIB_OFFSET_MS);
+  const pad = (v: number) => String(v).padStart(2, '0');
+  const todayIsoWib = `${nowWib.getUTCFullYear()}-${pad(nowWib.getUTCMonth() + 1)}-${pad(nowWib.getUTCDate())}`;
+  const nowTimeWib = `${pad(nowWib.getUTCHours())}:${pad(nowWib.getUTCMinutes())}`;
+
+  const isToday = datePart === todayIsoWib;
+  const isOverdue = datePart < todayIsoWib || (isToday && Boolean(timePart) && timePart <= nowTimeWib);
+  const isDueOrOverdue = datePart <= todayIsoWib;
+  const shortDate = `${m[3]}/${m[2]}`;
+  const label = isToday
+    ? `Hari ini${timePart ? ` ${timePart}` : ''}`
+    : `${shortDate}${timePart ? ` ${timePart}` : ''}`;
+
+  return {
+    dueStr: clean,
+    label,
+    isDueOrOverdue,
+    isOverdue,
+    isToday,
+  };
+}
+
+export function getDefaultFollowUpSlotIso(daysFromNow = 1, hour = 9, minute = 0): string {
+  const wibMs = Date.now() + WIB_OFFSET_MS + daysFromNow * DAY_MS;
+  const d = new Date(wibMs);
+  const pad = (v: number) => String(v).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(hour)}:${pad(minute)}`;
 }
 
 const COMPLAINT_TOPIC_RULES: Array<{ topic: string; pattern: RegExp }> = [
@@ -363,8 +480,10 @@ export function filterAndSortTickets(params: {
   notes: Record<string, string>;
   statuses: Record<string, TicketStatus>;
   sent: Record<string, string>;
+  followUpDue?: Record<string, string>;
   fuDaysThreshold: number;
   slaHoursThreshold?: number;
+  slaWorkingHoursOnly?: boolean;
 }): Array<{ r: TicketRow; i: number }> {
   const {
     rows,
@@ -381,8 +500,10 @@ export function filterAndSortTickets(params: {
     notes,
     statuses,
     sent,
+    followUpDue = {},
     fuDaysThreshold,
     slaHoursThreshold = 24,
+    slaWorkingHoursOnly = true,
   } = params;
   const q = search.trim().toLowerCase();
   const fromD = fromIso(dateFrom);
@@ -425,10 +546,17 @@ export function filterAndSortTickets(params: {
       }
       if (selectedStatuses.length > 0) {
         const st = statusOf(r, statuses, sent);
+        const k = r['Ticket No'];
         const ok = selectedStatuses.some((v) => {
           if (v === '__fu') return needFu(r, statuses, sent, fuDaysThreshold);
           if (v === '__ph') return !validPhone(phoneOf(r, phones));
-          if (v === '__sla') return getTicketSlaInfo(r, statuses, sent, slaHoursThreshold).breached;
+          if (v === '__sla') {
+            return getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly)
+              .breached;
+          }
+          if (v === '__due_today') {
+            return st !== 'Selesai' && Boolean(parseFollowUpDueStatus(followUpDue[k])?.isDueOrOverdue);
+          }
           return st === v;
         });
         if (!ok) return false;
@@ -487,6 +615,7 @@ export function describeActiveTicketFilters(
       __fu: 'Perlu follow-up',
       __ph: 'Nomor bermasalah',
       __sla: 'Lewat SLA',
+      __due_today: 'Jatuh Tempo Hari Ini',
     };
     labels.push(`Status: ${selectedStatuses.map((s) => map[s] || s).join(', ')}`);
   }
@@ -1015,16 +1144,99 @@ export function buildPrefilledFormUrl(
   }
 }
 
+export interface BuildSnapshotParams {
+  label: string;
+  rows: TicketRow[];
+  sourceName: string;
+  period: DateRange | null;
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  resp: FormResponse[];
+  respMap: RespColMap;
+  slaHoursThreshold: number;
+  slaWorkingHoursOnly: boolean;
+}
+
+export function buildPeriodSnapshot(params: BuildSnapshotParams): PeriodSnapshot {
+  const {
+    label,
+    rows,
+    sourceName,
+    period,
+    statuses,
+    sent,
+    resp,
+    respMap,
+    slaHoursThreshold,
+    slaWorkingHoursOnly,
+  } = params;
+  const base = period ? rows.filter((r) => inRange(r, period.a, period.b)) : rows;
+  const s = stats(base);
+  const lowCount = base.filter((r) => {
+    const n = ratingOf(r);
+    return n !== null && n <= 2;
+  }).length;
+  let doneCount = 0;
+  let slaBreachCount = 0;
+  let formResponseCount = 0;
+  const topicMap = new Map<string, number>();
+
+  base.forEach((r) => {
+    const st = statusOf(r, statuses, sent);
+    if (st === 'Dibalas' || st === 'Selesai') doneCount += 1;
+    if (getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly).breached) {
+      slaBreachCount += 1;
+    }
+    if (resp.length > 0 && findMatches(r, resp, respMap, rows).length > 0) {
+      formResponseCount += 1;
+    }
+    const n = ratingOf(r);
+    if (n !== null && n <= 3) {
+      const answerText = [r['CSAT Answer'], r['Description']].filter(Boolean).join(' ');
+      classifyComplaintTopics(answerText).forEach((topic) => {
+        topicMap.set(topic, (topicMap.get(topic) || 0) + 1);
+      });
+    }
+  });
+
+  const topTopics = [...topicMap.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .filter(([t], _, arr) => t !== 'Lainnya / Umum' || arr.length <= 1)
+    .slice(0, 3)
+    .map(([topic, count]) => ({ topic, count }));
+
+  return {
+    id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    label: label.trim() || (period ? `${fmtDate(period.a)} – ${fmtDate(period.b)}` : sourceName),
+    savedAt: new Date().toISOString(),
+    sourceName,
+    periodLabel: period ? `${fmtDate(period.a)} – ${fmtDate(period.b)}` : 'Semua data',
+    total: s.tot,
+    ratedCount: s.c,
+    avgRating: s.avg,
+    lowCount,
+    lowPct: s.low,
+    highPct: s.hi,
+    doneCount,
+    donePct: s.tot > 0 ? Math.round((doneCount / s.tot) * 100) : 0,
+    slaBreachCount,
+    formResponseCount,
+    topTopics,
+  };
+}
+
 export interface DailyDigestParams {
   rows: TicketRow[];
   sourceName: string;
   statuses: Record<string, TicketStatus>;
   sent: Record<string, string>;
+  followUpDue?: Record<string, string>;
   resp: FormResponse[];
   respMap: RespColMap;
   target: number;
   fuDaysThreshold: number;
   slaHoursThreshold: number;
+  slaWorkingHoursOnly?: boolean;
 }
 
 export function buildDailyDigestText(params: DailyDigestParams): string {
@@ -1033,11 +1245,13 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
     sourceName,
     statuses,
     sent,
+    followUpDue = {},
     resp,
     respMap,
     target,
     fuDaysThreshold,
     slaHoursThreshold,
+    slaWorkingHoursOnly = true,
   } = params;
 
   const now = new Date();
@@ -1059,6 +1273,7 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
   let lowCount = 0;
   let needFuCount = 0;
   let slaBreachCount = 0;
+  let dueTodayCount = 0;
   let formFilledCount = 0;
 
   const topicMap = new Map<string, number>();
@@ -1073,14 +1288,18 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
   }> = [];
 
   rows.forEach((r) => {
+    const k = r['Ticket No'];
     const st = statusOf(r, statuses, sent);
     counts[st] = (counts[st] || 0) + 1;
 
     const n = ratingOf(r);
     if (n !== null && n <= 2) lowCount += 1;
     if (needFu(r, statuses, sent, fuDaysThreshold)) needFuCount += 1;
+    if (st !== 'Selesai' && parseFollowUpDueStatus(followUpDue[k])?.isDueOrOverdue) {
+      dueTodayCount += 1;
+    }
 
-    const sla = getTicketSlaInfo(r, statuses, sent, slaHoursThreshold);
+    const sla = getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly);
     if (sla.breached) slaBreachCount += 1;
 
     if (resp.length > 0 && findMatches(r, resp, respMap).length > 0) {
@@ -1139,7 +1358,8 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
     `• Selesai: ${counts.Selesai} | Dibalas: ${counts.Dibalas} | Dikirim: ${counts.Dikirim} | Belum: ${counts.Belum}`,
     `• Penyelesaian (Dibalas + Selesai): ${doneCount}/${rows.length} (${donePct}%)`,
     `• Perlu Follow-up (>${fuDaysThreshold} hr): ${needFuCount} tiket`,
-    `• Lewat SLA (>${slaHoursThreshold} jam): ${slaBreachCount} tiket`,
+    ...(dueTodayCount > 0 ? [`• Jadwal Follow-up Jatuh Tempo: ${dueTodayCount} tiket`] : []),
+    `• Lewat SLA (>${slaHoursThreshold} jam${slaWorkingHoursOnly ? ' kerja' : ''}): ${slaBreachCount} tiket`,
     `• Sudah Isi Google Form: ${resp.length ? `${formFilledCount} tiket` : 'Belum dimuat'}`,
   ];
 
@@ -1186,6 +1406,9 @@ export function getBackupKeys(): string[] {
     STORAGE_KEYS.RESP_URL,
     STORAGE_KEYS.TARGET,
     STORAGE_KEYS.SLA_HOURS,
+    STORAGE_KEYS.SLA_WORK_HOURS,
+    STORAGE_KEYS.FU_SCHEDULE,
+    STORAGE_KEYS.SNAPSHOTS,
     STORAGE_KEYS.HISTORY,
   ];
 }
@@ -1252,6 +1475,15 @@ export function applyBackup(text: string): void {
       }
       if (typeof w.target === 'number') items[STORAGE_KEYS.TARGET] = String(w.target);
       if (typeof w.slaHours === 'number') items[STORAGE_KEYS.SLA_HOURS] = String(w.slaHours);
+      if (typeof w.slaWorkingHoursOnly === 'boolean') {
+        items[STORAGE_KEYS.SLA_WORK_HOURS] = w.slaWorkingHoursOnly ? '1' : '0';
+      }
+      if (w.followUpDue && typeof w.followUpDue === 'object') {
+        items[STORAGE_KEYS.FU_SCHEDULE] = JSON.stringify(w.followUpDue);
+      }
+      if (Array.isArray(w.periodSnapshots)) {
+        items[STORAGE_KEYS.SNAPSHOTS] = JSON.stringify(w.periodSnapshots);
+      }
       if (w.history) items[STORAGE_KEYS.HISTORY] = JSON.stringify(w.history);
     }
     try {
@@ -1275,6 +1507,7 @@ export function applyBackup(text: string): void {
     STORAGE_KEYS.RESP_URL,
     STORAGE_KEYS.TARGET,
     STORAGE_KEYS.SLA_HOURS,
+    STORAGE_KEYS.SLA_WORK_HOURS,
   ] as string[];
   const keys = getBackupKeys();
   keys.forEach((k) => {

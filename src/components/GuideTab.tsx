@@ -48,8 +48,15 @@ const GUIDE_SECTIONS = [
     items: [
       <>
         Gunakan pencarian, <strong>Preset cepat</strong> (<em>Prioritas Rating ≤ 2</em>,{' '}
-        <em>Siap Follow-up</em>, <em>Perlu Cek Nomor</em>, <em>Lewat SLA</em>), filter multi-rating,
-        filter status, filter <strong>Agent L1</strong>, serta rentang tanggal tiket.
+        <em>Siap Follow-up</em>, <em>Jatuh Tempo Hari Ini</em>, <em>Perlu Cek Nomor</em>,{' '}
+        <em>Lewat SLA</em>), filter multi-rating, filter status, filter <strong>Agent L1</strong>,
+        serta rentang tanggal tiket.
+      </>,
+      <>
+        <strong>Scorecard &amp; Fokus Tugas per Agent L1</strong>: buka panel{' '}
+        <strong>Scorecard Agent L1</strong> di atas filter untuk melihat ringkasan tiket belum
+        selesai dan lewat SLA tiap agent, lalu klik <strong>Fokus Tugas</strong> agar daftar
+        otomatis tersaring ke antrean pending agent tersebut.
       </>,
       <>
         <strong>Aksi Massal</strong>: centang beberapa tiket sekaligus untuk mengubah status secara
@@ -61,7 +68,15 @@ const GUIDE_SECTIONS = [
         menghubungi nomor distributor lewat dialer telepon (<code>tel:</code>), lalu pilih hasil
         panggilan cepat (seperti <em>Janji Isi Form</em>, <em>Dibantu Isi Form</em>,{' '}
         <em>Selesai Dijelaskan</em>, atau <em>Tidak Diangkat</em>) guna memperbarui catatan,
-        status, dan riwayat aktivitas tiket sekaligus membuka form bila diperlukan.
+        status, jadwal telepon ulang, dan riwayat aktivitas tiket sekaligus membuka form bila
+        diperlukan.
+      </>,
+      <>
+        <strong>Jadwal Follow-up / Telepon Ulang</strong>: pada kolom{' '}
+        <strong>Status &amp; Catatan</strong> atau modal hasil panggilan, atur tanggal &amp; jam
+        follow-up (<em>Besok 09:00</em>, <em>+2 Hari</em>, atau waktu kustom). Tiket yang jatuh
+        tempo hari ini atau terlewat ditandai lencana warna khusus dan dapat disaring dengan preset{' '}
+        <strong>Jatuh Tempo Hari Ini</strong>.
       </>,
       <>
         <strong>Isi Form Langsung (Pre-fill Otomatis)</strong>: klik tombol{' '}
@@ -91,13 +106,17 @@ const GUIDE_SECTIONS = [
       </>,
       <>
         <strong>Rekap Harian WA Leader</strong>: klik tombol <strong>Rekap Harian WA</strong> di
-        toolbar tabel untuk menyusun ringkasan skor CSAT, progres tindak lanjut, tiket lewat SLA,
-        topik keluhan teratas, dan daftar prioritas siap salin atau kirim langsung ke grup WhatsApp.
+        toolbar tabel untuk menyusun ringkasan skor CSAT, progres tindak lanjut, jadwal jatuh
+        tempo, tiket lewat SLA, topik keluhan teratas, dan daftar prioritas siap salin atau kirim
+        langsung ke grup WhatsApp.
       </>,
       <>
-        <strong>Riwayat Aktivitas &amp; SLA</strong>: buka ikon riwayat pada setiap baris tiket
-        untuk melihat log panggilan telepon, kirim WA/Reminder/Email, perubahan status/catatan
-        beserta nama pelaku, serta evaluasi batas jam <strong>SLA prioritas</strong> rating ≤ 2.
+        <strong>Riwayat Aktivitas &amp; SLA Jam Kerja L1</strong>: buka ikon riwayat pada setiap
+        baris tiket untuk melihat log panggilan telepon, kirim WA/Reminder/Email, perubahan
+        status/catatan/jadwal beserta nama pelaku, serta evaluasi batas jam{' '}
+        <strong>SLA prioritas</strong> rating ≤ 2. Centang{' '}
+        <strong>Jam kerja L1 (Sen–Sab 08–20 WIB)</strong> agar hari Minggu dan jam istirahat
+        malam tidak dihitung sebagai keterlambatan SLA.
       </>,
       <>
         <strong>Urutkan, Halaman &amp; Mode Presentasi</strong>: klik judul kolom untuk mengurutkan,
@@ -124,6 +143,12 @@ const GUIDE_SECTIONS = [
         <strong>Analisis Topik Keluhan &amp; Alasan Rating Rendah</strong>: mengelompokkan topik
         keluhan terbanyak, grafik tahap bermasalah dari respons form, serta sorotan keluhan dan
         permintaan ganti agent.
+      </>,
+      <>
+        <strong>Snapshot &amp; Perbandingan Bulanan</strong>: simpan snapshot metrik periode aktif
+        dengan label bulan/pekan, lalu bandingkan dua periode (termasuk terhadap{' '}
+        <em>Periode Aktif Saat Ini</em>) untuk melihat selisih skor CSAT, total tiket, tingkat
+        penyelesaian, tiket lewat SLA, hingga 3 topik keluhan teratas.
       </>,
       <>
         Pilih <strong>periode</strong> cepat atau rentang tanggal kustom untuk memfilter seluruh
@@ -210,8 +235,16 @@ const GUIDE_SECTIONS = [
         berkolaborasi di Tim Cloud.
       </>,
       <>
-        Tombol <strong>Data asli</strong> mengembalikan nama dan nomor sesuai isi file sumber tanpa
-        mengubah file Excel asli Anda.
+        <strong>Export &amp; Import Koreksi Massal (Excel/CSV)</strong>: unduh daftar seluruh kontak
+        atau hanya baris <strong>nomor bermasalah</strong> lewat <strong>Export Kontak (.xlsx)</strong>{' '}
+        / <strong>Export Bermasalah</strong>, perbaiki nama &amp; nomor di Excel berdasarkan{' '}
+        <strong>Ticket No</strong>, lalu unggah kembali lewat{' '}
+        <strong>Import Koreksi (Excel/CSV)</strong> agar seluruh baris valid langsung diperbarui dan
+        tersinkron ke Tim Cloud.
+      </>,
+      <>
+        Tombol <strong>Data asli</strong> (atau <strong>Reset Semua</strong>) mengembalikan nama dan
+        nomor sesuai isi file sumber tanpa mengubah file Excel asli Anda.
       </>,
     ],
   },

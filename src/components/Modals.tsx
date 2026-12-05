@@ -25,6 +25,7 @@ import {
   Star,
   Share2,
   ClipboardList,
+  Calendar,
 } from 'lucide-react';
 import { STATUSES, STORE_LABELS } from '../data/defaults';
 import type {
@@ -44,6 +45,7 @@ import {
   findMatches,
   fmtDate,
   formatKB,
+  getDefaultFollowUpSlotIso,
   getStorageStats,
   getTicketSlaInfo,
   gVal,
@@ -616,6 +618,7 @@ interface TicketHistoryModalProps {
   notes: Record<string, string>;
   names: Record<string, string>;
   slaHoursThreshold: number;
+  slaWorkingHoursOnly?: boolean;
   onClose: () => void;
 }
 
@@ -683,12 +686,13 @@ export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
   notes,
   names,
   slaHoursThreshold,
+  slaWorkingHoursOnly = true,
   onClose,
 }) => {
   if (!row) return null;
   const k = row['Ticket No'];
   const st = statusOf(row, statuses, sent);
-  const sla = getTicketSlaInfo(row, statuses, sent, slaHoursThreshold);
+  const sla = getTicketSlaInfo(row, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly);
   const n = ratingOf(row);
   const reqName = nameOf(row, names);
   const curNote = notes[k] || '';
@@ -784,7 +788,7 @@ export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
                       : 'Normal (Rating ≥ 3)'}
               </div>
               <div className="mt-0.5 text-[11px] text-[var(--muted)]">
-                Batas SLA: {slaHoursThreshold} jam
+                Batas SLA: {slaHoursThreshold} jam ({slaWorkingHoursOnly ? 'jam kerja Sen–Sab 08–20 WIB' : 'kalender 24 jam'})
               </div>
             </div>
           </div>
@@ -1186,6 +1190,7 @@ interface CallResultModalProps {
   reqName: string;
   currentStatus: TicketStatus;
   currentNote: string;
+  currentFollowUpDue?: string;
   onClose: () => void;
   onSaveResult: (payload: {
     outcomeLabel: string;
@@ -1193,6 +1198,7 @@ interface CallResultModalProps {
     appendNote: boolean;
     nextStatus: TicketStatus | null;
     openFormAfter: boolean;
+    followUpAt?: string;
   }) => void;
 }
 
@@ -1202,6 +1208,7 @@ export const CallResultModal: React.FC<CallResultModalProps> = ({
   reqName,
   currentStatus,
   currentNote,
+  currentFollowUpDue = '',
   onClose,
   onSaveResult,
 }) => {
@@ -1209,6 +1216,7 @@ export const CallResultModal: React.FC<CallResultModalProps> = ({
   const [noteText, setNoteText] = useState<string>(CALL_OUTCOME_PRESETS[0].defaultNote);
   const [nextStatus, setNextStatus] = useState<TicketStatus | ''>('Dikirim');
   const [appendNote, setAppendNote] = useState<boolean>(true);
+  const [followUpAt, setFollowUpAt] = useState<string>(currentFollowUpDue);
 
   useEffect(() => {
     if (!row) return;
@@ -1219,7 +1227,8 @@ export const CallResultModal: React.FC<CallResultModalProps> = ({
       currentStatus === 'Belum' ? 'Dikirim' : ''
     );
     setAppendNote(true);
-  }, [row, currentStatus]);
+    setFollowUpAt(currentFollowUpDue || '');
+  }, [row, currentStatus, currentFollowUpDue]);
 
   useEffect(() => {
     if (!row) return;
@@ -1357,6 +1366,46 @@ export const CallResultModal: React.FC<CallResultModalProps> = ({
               ))}
             </select>
           </div>
+          <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text)]">
+                <Calendar className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>Jadwal Follow-up / Telepon Ulang (Opsional)</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setFollowUpAt(getDefaultFollowUpSlotIso(1, 9, 0))}
+                  className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  Besok 09:00
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFollowUpAt(getDefaultFollowUpSlotIso(2, 9, 0))}
+                  className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  +2 Hari
+                </button>
+                {followUpAt && (
+                  <button
+                    type="button"
+                    onClick={() => setFollowUpAt('')}
+                    className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                  >
+                    Hapus
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              type="datetime-local"
+              value={followUpAt}
+              onChange={(e) => setFollowUpAt(e.target.value)}
+              aria-label="Jadwal follow-up atau telepon ulang"
+              className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+            />
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
@@ -1377,6 +1426,7 @@ export const CallResultModal: React.FC<CallResultModalProps> = ({
                   appendNote,
                   nextStatus: nextStatus || null,
                   openFormAfter: true,
+                  followUpAt,
                 })
               }
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/60 bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
@@ -1393,6 +1443,7 @@ export const CallResultModal: React.FC<CallResultModalProps> = ({
                   appendNote,
                   nextStatus: nextStatus || null,
                   openFormAfter: false,
+                  followUpAt,
                 })
               }
               className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
@@ -1525,6 +1576,7 @@ interface RepeatCaseModalProps {
   resp: FormResponse[];
   respMap: RespColMap;
   slaHoursThreshold: number;
+  slaWorkingHoursOnly?: boolean;
   onFilterClient: (clientCode: string) => void;
   onOpenHistory: (row: TicketRow) => void;
   onOpenRespDetail: (item: FormResponse) => void;
@@ -1540,6 +1592,7 @@ export const RepeatCaseModal: React.FC<RepeatCaseModalProps> = ({
   resp,
   respMap,
   slaHoursThreshold,
+  slaWorkingHoursOnly = true,
   onFilterClient,
   onOpenHistory,
   onOpenRespDetail,
@@ -1636,7 +1689,7 @@ export const RepeatCaseModal: React.FC<RepeatCaseModalProps> = ({
             const k = t['Ticket No'];
             const st = statusOf(t, statuses, sent);
             const n = ratingOf(t);
-            const sla = getTicketSlaInfo(t, statuses, sent, slaHoursThreshold);
+            const sla = getTicketSlaInfo(t, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly);
             const matches = findMatches(t, resp, respMap);
             const note = notes[k] || '';
 

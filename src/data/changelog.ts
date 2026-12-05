@@ -21,13 +21,84 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    id: '2026-12-05-v28',
+    date: '05 Desember 2026',
+    isoDate: '2026-12-05',
+    version: 'v2.8',
+    summary:
+      'Penambahan perhitungan SLA khusus jam kerja L1 (Senin–Sabtu 08:00–20:00 WIB), jadwal pengingat follow-up/telepon ulang, Scorecard & Fokus Tugas per Agent L1, Snapshot perbandingan bulanan, serta Import/Export massal koreksi kontak.',
+    isLatest: true,
+    items: [
+      {
+        id: 'upd-sla-working-hours',
+        category: 'Peningkatan',
+        area: 'Tiket & SLA',
+        title: 'Perhitungan SLA Khusus Jam Kerja L1 (Senin–Sabtu 08:00–20:00 WIB)',
+        description:
+          'Menambahkan opsi hitung SLA berdasarkan jam operasional tim L1 agar hari Minggu dan jam istirahat malam (20:00–08:00 WIB) tidak dihitung sebagai keterlambatan SLA.',
+        details: [
+          'Tersedia toggle Jam kerja L1 (Sen–Sab 08–20 WIB) di toolbar tabel tiket (aktif secara bawaan) yang dapat dimatikan kapan saja untuk kembali ke mode 24 jam penuh.',
+          'Otomatis diterapkan seragam pada KPI tabel, lencana SLA baris, filter Lewat SLA, Scorecard Agent L1, Grafik CSAT, Modal Kasus Berulang, Modal Riwayat, dan Rekap Harian WA.',
+        ],
+      },
+      {
+        id: 'upd-followup-schedule',
+        category: 'Fitur Baru',
+        area: 'Tiket & Telepon',
+        title: 'Jadwal Pengingat Follow-up / Telepon Ulang per Tiket',
+        description:
+          'Memungkinkan tim menjadwalkan tanggal & jam tindak lanjut (seperti janji telepon ulang) langsung dari kolom Status & Catatan maupun dari modal Quick Log Hasil Panggilan.',
+        details: [
+          'Tersedia tombol cepat Besok 09:00, +2 Hari, Hapus, dan pemilih tanggal/jam lengkap.',
+          'Tiket dengan jadwal hari ini atau terlewat ditandai lencana visual khusus, masuk KPI Jatuh tempo FU, serta dapat disaring instan lewat preset Jatuh Tempo Hari Ini.',
+          'Perubahan jadwal ikut tercatat di Riwayat Aktivitas tiket agar rekan Tim Cloud mengetahui progres terbaru.',
+        ],
+      },
+      {
+        id: 'upd-agent-scorecard',
+        category: 'Fitur Baru',
+        area: 'Tiket & Tim',
+        title: 'Scorecard & Fokus Tugas per Agent L1',
+        description:
+          'Menambahkan panel Scorecard Agent L1 yang dapat dibuka-tutup untuk merangkum beban tiket belum selesai dan lewat SLA tiap agent.',
+        details: [
+          'Menampilkan peringkat agent berdasarkan jumlah tiket pending & pelanggaran SLA beserta progres penyelesaiannya.',
+          'Dilengkapi tombol Fokus Tugas 1-klik untuk langsung menyaring tabel ke tiket Belum & Dikirim milik agent tertentu.',
+        ],
+      },
+      {
+        id: 'upd-monthly-snapshots',
+        category: 'Fitur Baru',
+        area: 'Grafik CSAT',
+        title: 'Snapshot & Perbandingan Bulanan (Month-over-Month)',
+        description:
+          'Menambahkan fitur simpan snapshot metrik periode di tab Grafik CSAT agar tim dapat membandingkan performa antar bulan atau pekan kapan saja.',
+        details: [
+          'Menghitung selisih (delta) skor CSAT rata-rata, total tiket, tingkat penyelesaian, tiket rating ≤ 2, tiket lewat SLA, serta 3 topik keluhan teratas antara dua periode.',
+          'Dapat membandingkan dua snapshot tersimpan maupun membandingkan snapshot lama langsung dengan Periode Aktif Saat Ini.',
+        ],
+      },
+      {
+        id: 'upd-bulk-contacts-xlsx',
+        category: 'Fitur Baru',
+        area: 'Nama & Nomor',
+        title: 'Export & Import Massal Koreksi Kontak (Excel/CSV)',
+        description:
+          'Menambahkan tombol Export Kontak (.xlsx), Export Bermasalah, dan Import Koreksi (Excel/CSV) pada tab Nama & Nomor.',
+        details: [
+          'Ekspor hanya daftar kontak bermasalah atau seluruh kontak terfilter ke file Excel siap edit.',
+          'Unggah kembali hasil perbaikan berdasarkan Ticket No untuk memperbarui banyak nama dan nomor sekaligus dalam satu kali sinkronisasi Tim Cloud.',
+        ],
+      },
+    ],
+  },
+  {
     id: '2026-12-05-v27',
     date: '05 Desember 2026',
     isoDate: '2026-12-05',
     version: 'v2.7',
     summary:
       'Penambahan pengaturan ubah Link Google Form ({link_form}) di menu Template WA & Email yang terhubung ke seluruh pesan WhatsApp, Email, tombol Isi Form, serta Tim Cloud.',
-    isLatest: true,
     items: [
       {
         id: 'upd-custom-form-url',

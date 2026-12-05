@@ -59,6 +59,7 @@ import type {
   FormResponse,
   LayoutMode,
   PeriodPreset,
+  PeriodSnapshot,
   RespColMap,
   SortKey,
   TabKey,
@@ -408,6 +409,29 @@ export default function App() {
     }
   });
 
+  const [slaWorkingHoursOnly, setSlaWorkingHoursOnly] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.SLA_WORK_HOURS) !== '0';
+    } catch {
+      return true;
+    }
+  });
+
+  const [followUpDue, setFollowUpDue] = useState<Record<string, string>>(() =>
+    readJSON<Record<string, string>>(STORAGE_KEYS.FU_SCHEDULE)
+  );
+
+  const [periodSnapshots, setPeriodSnapshots] = useState<PeriodSnapshot[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SNAPSHOTS);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as PeriodSnapshot[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
   const [pageSize, setPageSize] = useState<number>(() => {
     try {
       const v = Number(localStorage.getItem(STORAGE_KEYS.PAGE_SIZE));
@@ -464,6 +488,8 @@ export default function App() {
         sent,
         fuDaysThreshold,
         slaHoursThreshold,
+        followUpDue,
+        slaWorkingHoursOnly,
       }),
     [
       rows,
@@ -482,6 +508,8 @@ export default function App() {
       sent,
       fuDaysThreshold,
       slaHoursThreshold,
+      followUpDue,
+      slaWorkingHoursOnly,
     ]
   );
 
@@ -1693,6 +1721,9 @@ export default function App() {
               respUrl,
               target,
               slaHours: slaHoursThreshold,
+              slaWorkingHoursOnly,
+              followUpDue,
+              periodSnapshots,
               history,
             },
           }
@@ -1717,6 +1748,9 @@ export default function App() {
       respUrl,
       target,
       slaHoursThreshold,
+      slaWorkingHoursOnly,
+      followUpDue,
+      periodSnapshots,
       history,
     ]
   );
@@ -1741,6 +1775,9 @@ export default function App() {
         formUrl,
         respUrl,
         slaHoursThreshold,
+        slaWorkingHoursOnly,
+        followUpDue,
+        periodSnapshots,
         history,
       }),
     [
@@ -1761,6 +1798,9 @@ export default function App() {
       formUrl,
       respUrl,
       slaHoursThreshold,
+      slaWorkingHoursOnly,
+      followUpDue,
+      periodSnapshots,
       history,
     ]
   );
@@ -1971,6 +2011,15 @@ export default function App() {
             if (typeof w.slaHours === 'number' && w.slaHours >= 1) {
               setSlaHoursThreshold(w.slaHours);
             }
+            if (typeof w.slaWorkingHoursOnly === 'boolean') {
+              setSlaWorkingHoursOnly(w.slaWorkingHoursOnly);
+            }
+            if (w.followUpDue && typeof w.followUpDue === 'object') {
+              setFollowUpDue(w.followUpDue);
+            }
+            if (Array.isArray(w.periodSnapshots)) {
+              setPeriodSnapshots(w.periodSnapshots);
+            }
             if (w.history && typeof w.history === 'object') {
               setHistory(w.history);
             }
@@ -1981,6 +2030,16 @@ export default function App() {
             writeJSON(STORAGE_KEYS.VIA, w.via || {});
             writeJSON(STORAGE_KEYS.PHONE, w.phones || {});
             writeJSON(STORAGE_KEYS.NAME, w.names || {});
+            if (w.followUpDue && typeof w.followUpDue === 'object') {
+              writeJSON(STORAGE_KEYS.FU_SCHEDULE, w.followUpDue);
+            }
+            if (Array.isArray(w.periodSnapshots)) {
+              try {
+                localStorage.setItem(STORAGE_KEYS.SNAPSHOTS, JSON.stringify(w.periodSnapshots));
+              } catch {
+                // ignore
+              }
+            }
             if (w.history && typeof w.history === 'object') {
               writeJSON(STORAGE_KEYS.HISTORY, w.history);
             }
@@ -2012,6 +2071,12 @@ export default function App() {
               }
               if (typeof w.slaHours === 'number' && w.slaHours >= 1) {
                 localStorage.setItem(STORAGE_KEYS.SLA_HOURS, String(w.slaHours));
+              }
+              if (typeof w.slaWorkingHoursOnly === 'boolean') {
+                localStorage.setItem(
+                  STORAGE_KEYS.SLA_WORK_HOURS,
+                  w.slaWorkingHoursOnly ? '1' : '0'
+                );
               }
             } catch {
               // ignore quota limit since Drive holds the full copy
@@ -2538,6 +2603,84 @@ export default function App() {
     notify('Data asli dikembalikan', 'success');
   };
 
+  const handleBatchSaveContacts = (
+    updates: Array<{ row: TicketRow; name?: string; phone?: string }>
+  ): { updated: number; unchanged: number; invalidPhones: number } => {
+    const nextPhones = { ...phones };
+    const nextNames = { ...names };
+    const syncItems: TicketSyncInput[] = [];
+    let updated = 0;
+    let unchanged = 0;
+    let invalidPhones = 0;
+
+    updates.forEach(({ row, name, phone }) => {
+      const k = row['Ticket No'];
+      let rowChanged = false;
+      let hasInvalidPhone = false;
+
+      if (phone !== undefined) {
+        const rawP = String(phone).trim();
+        const normP = normPhone(rawP);
+        if (rawP && !validPhone(normP)) {
+          invalidPhones += 1;
+          hasInvalidPhone = true;
+        } else {
+          const curPhone = phoneOf(row, nextPhones);
+          const origPhone = normPhone(row['Client Employee Phone Number']);
+          if (normP !== curPhone) {
+            if (!normP || normP === origPhone) {
+              delete nextPhones[k];
+            } else {
+              nextPhones[k] = normP;
+            }
+            rowChanged = true;
+          }
+        }
+      }
+
+      if (name !== undefined) {
+        const cleanN = String(name).replace(/\s+/g, ' ').trim();
+        const curName = nameOf(row, nextNames);
+        const origName = niceName(row['Request For Name']);
+        if (cleanN !== curName) {
+          if (!cleanN || cleanN === origName) {
+            delete nextNames[k];
+          } else {
+            nextNames[k] = cleanN;
+          }
+          rowChanged = true;
+        }
+      }
+
+      if (rowChanged) {
+        updated += 1;
+        syncItems.push(
+          buildTicketSyncPayload(k, {
+            phoneOverride: nextPhones[k] || '',
+            nameOverride: nextNames[k] || '',
+          })
+        );
+      } else if (!hasInvalidPhone) {
+        unchanged += 1;
+      }
+    });
+
+    if (updated > 0) {
+      setPhones(nextPhones);
+      setNames(nextNames);
+      writeJSON(STORAGE_KEYS.PHONE, nextPhones);
+      writeJSON(STORAGE_KEYS.NAME, nextNames);
+      pushTicketsToCloud(syncItems);
+      notify(`${updated} kontak berhasil diperbarui dari file koreksi`, 'success');
+    } else if (invalidPhones > 0) {
+      notify(`${invalidPhones} nomor tidak valid dilewati; tidak ada kontak berubah`, 'warning');
+    } else {
+      notify('Tidak ada perubahan kontak baru yang perlu disimpan', 'info');
+    }
+
+    return { updated, unchanged, invalidPhones };
+  };
+
   const openWA = (
     idx: number,
     text: string,
@@ -2642,6 +2785,7 @@ export default function App() {
     appendNote: boolean;
     nextStatus: TicketStatus | null;
     openFormAfter: boolean;
+    followUpAt?: string;
   }) => {
     if (!callResultTarget) return;
     const { row, phone } = callResultTarget;
@@ -2692,6 +2836,22 @@ export default function App() {
     if (cleanNote) {
       detailParts.push(`catatan: "${cleanNote}"`);
     }
+    if (payload.followUpAt !== undefined) {
+      const cleanDue = payload.followUpAt.trim();
+      const prevDue = followUpDue[k] || '';
+      if (cleanDue !== prevDue) {
+        const nextDue = { ...followUpDue };
+        if (cleanDue) nextDue[k] = cleanDue;
+        else delete nextDue[k];
+        setFollowUpDue(nextDue);
+        writeJSON(STORAGE_KEYS.FU_SCHEDULE, nextDue);
+        detailParts.push(
+          cleanDue
+            ? `jadwal follow-up: ${cleanDue.replace('T', ' ')}`
+            : 'jadwal follow-up dihapus'
+        );
+      }
+    }
     const entry = buildActivityEntry('phone_call', detailParts.join(' · '));
     const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
     appendHistoryBatch([
@@ -2718,6 +2878,93 @@ export default function App() {
       setFormEmbedRow(row);
     }
   };
+
+  const handleChangeSlaWorkingHoursOnly = useCallback((next: boolean) => {
+    setSlaWorkingHoursOnly(next);
+    try {
+      localStorage.setItem(STORAGE_KEYS.SLA_WORK_HOURS, next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleChangeFollowUpDue = (row: TicketRow, dueAt: string) => {
+    const k = row['Ticket No'];
+    const cleanDue = dueAt.trim();
+    const prevDue = followUpDue[k] || '';
+    if (cleanDue === prevDue) return;
+    const nextDue = { ...followUpDue };
+    if (cleanDue) nextDue[k] = cleanDue;
+    else delete nextDue[k];
+    setFollowUpDue(nextDue);
+    writeJSON(STORAGE_KEYS.FU_SCHEDULE, nextDue);
+
+    const entry = buildActivityEntry(
+      'note_updated',
+      cleanDue
+        ? `Jadwal follow-up diatur: ${cleanDue.replace('T', ' ')} WIB`
+        : 'Jadwal follow-up dihapus'
+    );
+    const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
+    appendHistoryBatch([
+      {
+        ticketNo: k,
+        type: 'note_updated',
+        detail: entry.detail,
+        entry,
+      },
+    ]);
+    pushTicketsToCloud([
+      buildTicketSyncPayload(k, {
+        history: nextHist,
+      }),
+    ]);
+    notify(
+      cleanDue
+        ? `Jadwal follow-up ${k} disimpan (${cleanDue.replace('T', ' ')})`
+        : `Jadwal follow-up ${k} dihapus`,
+      cleanDue ? 'success' : 'info'
+    );
+  };
+
+  const handleFocusAgentTasks = useCallback((agent: string) => {
+    setTicketAgents([agent]);
+    setTicketStatuses(['Belum', 'Dikirim']);
+    setTicketRatings([]);
+  }, []);
+
+  const handleSavePeriodSnapshot = useCallback(
+    (snapshot: PeriodSnapshot) => {
+      setPeriodSnapshots((prev) => {
+        const filtered = prev.filter((item) => item.id !== snapshot.id);
+        const next = [snapshot, ...filtered].slice(0, 24);
+        try {
+          localStorage.setItem(STORAGE_KEYS.SNAPSHOTS, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      notify(`Snapshot "${snapshot.label}" disimpan`, 'success');
+    },
+    [notify]
+  );
+
+  const handleDeletePeriodSnapshot = useCallback(
+    (id: string) => {
+      setPeriodSnapshots((prev) => {
+        const next = prev.filter((item) => item.id !== id);
+        try {
+          localStorage.setItem(STORAGE_KEYS.SNAPSHOTS, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      notify('Snapshot periode dihapus', 'info');
+    },
+    [notify]
+  );
 
   const handleToggleAutoMarkResponded = useCallback((next: boolean) => {
     setAutoMarkResponded(next);
@@ -4506,6 +4753,7 @@ export default function App() {
                 via={via}
                 phones={phones}
                 names={names}
+                followUpDue={followUpDue}
                 history={history}
                 resp={resp}
                 respMap={respMap}
@@ -4513,6 +4761,7 @@ export default function App() {
                 maxCaseLen={maxCaseLen}
                 fuDaysThreshold={fuDaysThreshold}
                 slaHoursThreshold={slaHoursThreshold}
+                slaWorkingHoursOnly={slaWorkingHoursOnly}
                 pageSize={pageSize}
                 onChangeSearch={setTicketSearch}
                 onChangeRatings={setTicketRatings}
@@ -4553,6 +4802,7 @@ export default function App() {
                     }).catch((err) => markCloudQuotaHit(err));
                   }
                 }}
+                onChangeSlaWorkingHoursOnly={handleChangeSlaWorkingHoursOnly}
                 onChangePageSize={(v) => {
                   setPageSize(v);
                   try {
@@ -4564,6 +4814,8 @@ export default function App() {
                 onChangeStatus={handleStatusChange}
                 onChangeNote={handleNoteChange}
                 onCommitNoteHistory={handleCommitNoteHistory}
+                onChangeFollowUpDue={handleChangeFollowUpDue}
+                onFocusAgentTasks={handleFocusAgentTasks}
                 onBulkChangeStatus={handleBulkStatusChange}
                 onBulkAddNote={handleBulkAddNote}
                 onOpenHistory={setHistoryRow}
@@ -4640,6 +4892,7 @@ export default function App() {
                 sent={sent}
                 notes={notes}
                 slaHoursThreshold={slaHoursThreshold}
+                slaWorkingHoursOnly={slaWorkingHoursOnly}
                 target={target}
                 onChangeTarget={(t) => {
                   setTarget(t);
@@ -4661,6 +4914,9 @@ export default function App() {
                 onChangePreset={setChartPreset}
                 onChangeFrom={setChartFrom}
                 onChangeTo={setChartTo}
+                periodSnapshots={periodSnapshots}
+                onSavePeriodSnapshot={handleSavePeriodSnapshot}
+                onDeletePeriodSnapshot={handleDeletePeriodSnapshot}
                 onNotify={notify}
               />
             )}
@@ -4720,6 +4976,7 @@ export default function App() {
                 names={names}
                 onClearTicketFilters={handleClearTicketFilters}
                 onSaveRow={handleSavePhoneAndName}
+                onBatchSaveContacts={handleBatchSaveContacts}
                 onResetRow={handleResetPhoneRow}
                 onResetAll={() =>
                   setConfirmState({
@@ -4832,6 +5089,7 @@ export default function App() {
         notes={notes}
         names={names}
         slaHoursThreshold={slaHoursThreshold}
+        slaWorkingHoursOnly={slaWorkingHoursOnly}
         onClose={() => setHistoryRow(null)}
       />
 
@@ -4866,6 +5124,9 @@ export default function App() {
         }
         currentNote={
           callResultTarget ? notes[callResultTarget.row['Ticket No']] || '' : ''
+        }
+        currentFollowUpDue={
+          callResultTarget ? followUpDue[callResultTarget.row['Ticket No']] || '' : ''
         }
         onClose={() => {
           if (callResultTarget) {
@@ -4906,6 +5167,7 @@ export default function App() {
         resp={resp}
         respMap={respMap}
         slaHoursThreshold={slaHoursThreshold}
+        slaWorkingHoursOnly={slaWorkingHoursOnly}
         onFilterClient={(code) => {
           setTicketSearch(code);
           setDebouncedTicketSearch(code.toLowerCase());
@@ -4928,6 +5190,8 @@ export default function App() {
             target,
             fuDaysThreshold,
             slaHoursThreshold,
+            slaWorkingHoursOnly,
+            followUpDue,
           })
         }
         onNotify={notify}

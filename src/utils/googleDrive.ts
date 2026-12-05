@@ -5,6 +5,7 @@ import type {
   TemplateRatings,
   EmailTemplateSettings,
   ThemeSettings,
+  PeriodSnapshot,
 } from '../types/csat';
 import { clearCachedToken } from './googleAuth';
 
@@ -54,6 +55,9 @@ export interface DriveDatasetPayload {
     respUrl: string;
     target: number;
     slaHours?: number;
+    slaWorkingHoursOnly?: boolean;
+    followUpDue?: Record<string, string>;
+    periodSnapshots?: PeriodSnapshot[];
     history?: Record<string, TicketActivityEntry[]>;
   };
 }

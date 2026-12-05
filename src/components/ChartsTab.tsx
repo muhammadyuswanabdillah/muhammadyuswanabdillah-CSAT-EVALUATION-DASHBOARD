@@ -9,16 +9,21 @@ import {
   AlertTriangle,
   MessageSquareWarning,
   CheckCircle2,
+  Camera,
+  Trash2,
+  ArrowRightLeft,
 } from 'lucide-react';
 import type {
   DateRange,
   FormResponse,
   PeriodPreset,
+  PeriodSnapshot,
   RespColMap,
   TicketRow,
   TicketStatus,
 } from '../types/csat';
 import {
+  buildPeriodSnapshot,
   classifyComplaintTopics,
   escHtml,
   fmtAvg,
@@ -47,6 +52,7 @@ interface ChartsTabProps {
   sent: Record<string, string>;
   notes: Record<string, string>;
   slaHoursThreshold?: number;
+  slaWorkingHoursOnly?: boolean;
   target: number;
   onChangeTarget: (t: number) => void;
   preset: PeriodPreset;
@@ -56,6 +62,9 @@ interface ChartsTabProps {
   onChangePreset: (p: PeriodPreset) => void;
   onChangeFrom: (v: string) => void;
   onChangeTo: (v: string) => void;
+  periodSnapshots: PeriodSnapshot[];
+  onSavePeriodSnapshot: (snapshot: PeriodSnapshot) => void;
+  onDeletePeriodSnapshot: (id: string) => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
@@ -68,6 +77,7 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
   sent,
   notes,
   slaHoursThreshold = 24,
+  slaWorkingHoursOnly = true,
   target,
   onChangeTarget,
   preset,
@@ -77,9 +87,15 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
   onChangePreset,
   onChangeFrom,
   onChangeTo,
+  periodSnapshots,
+  onSavePeriodSnapshot,
+  onDeletePeriodSnapshot,
   onNotify,
 }) => {
   const [topicSource, setTopicSource] = useState<'all' | 'resp' | 'ticket'>('all');
+  const [snapshotLabelInput, setSnapshotLabelInput] = useState('');
+  const [compareBaselineId, setCompareBaselineId] = useState<string>('');
+  const [compareTargetId, setCompareTargetId] = useState<string>('__current');
   const base = useMemo(
     () => (period ? rows.filter((r) => inRange(r, period.a, period.b)) : rows),
     [rows, period]
@@ -150,7 +166,9 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
           if (st === 'Belum') pending++;
           else if (st === 'Selesai') done++;
           else inProgress++;
-          if (getTicketSlaInfo(r, statuses, sent, slaHoursThreshold).breached) {
+          if (
+            getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly).breached
+          ) {
             slaBreached++;
           }
         });
@@ -159,7 +177,42 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
         const contactedPct = s.tot > 0 ? Math.round((contacted / s.tot) * 100) : 0;
         return { agent, s, pending, inProgress, done, contacted, slaBreached, donePct, contactedPct };
       });
-  }, [base, statuses, sent, slaHoursThreshold]);
+  }, [base, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly]);
+
+  const currentSnapshotPreview = useMemo(
+    () =>
+      buildPeriodSnapshot({
+        label: 'Periode Aktif Saat Ini',
+        rows,
+        sourceName,
+        period,
+        statuses,
+        sent,
+        resp,
+        respMap,
+        slaHoursThreshold,
+        slaWorkingHoursOnly,
+      }),
+    [rows, sourceName, period, statuses, sent, resp, respMap, slaHoursThreshold, slaWorkingHoursOnly]
+  );
+
+  const effectiveBaselineId =
+    compareBaselineId && periodSnapshots.some((s) => s.id === compareBaselineId)
+      ? compareBaselineId
+      : periodSnapshots[1]?.id || periodSnapshots[0]?.id || '';
+
+  const effectiveTargetId =
+    compareTargetId === '__current' || periodSnapshots.some((s) => s.id === compareTargetId)
+      ? compareTargetId
+      : periodSnapshots.length >= 2
+        ? periodSnapshots[0].id
+        : '__current';
+
+  const baselineSnap = periodSnapshots.find((s) => s.id === effectiveBaselineId) || null;
+  const targetSnap =
+    effectiveTargetId === '__current'
+      ? currentSnapshotPreview
+      : periodSnapshots.find((s) => s.id === effectiveTargetId) || currentSnapshotPreview;
 
   // Low rating distributors (Top 10)
   const lowDistributors = useMemo(() => {
@@ -755,6 +808,7 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
             <h3 className="text-sm font-bold text-[var(--text)]">Perbandingan agent L1</h3>
             <span className="text-xs text-[var(--muted)]">
               Mengikuti periode aktif · SLA &gt; {slaHoursThreshold} jam
+              {slaWorkingHoursOnly ? ' kerja' : ''}
             </span>
           </div>
 
@@ -1150,6 +1204,268 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
             )}
           </div>
         </div>
+      </div>
+
+      {/* Month-over-Month Snapshot & Comparison */}
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Camera className="h-4 w-4 text-[var(--accent)]" />
+              <h3 className="text-sm font-bold text-[var(--text)]">
+                Snapshot &amp; Perbandingan Bulanan (Month-over-Month)
+              </h3>
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--muted)]">
+              Simpan ringkasan metrik periode aktif (seperti bulan lalu) agar tetap dapat
+              dibandingkan setelah Anda mengunggah file Excel periode baru.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={snapshotLabelInput}
+              onChange={(e) => setSnapshotLabelInput(e.target.value)}
+              placeholder={period ? `${fmtDate(period.a)} – ${fmtDate(period.b)}` : 'Label (mis. Nov 2026)'}
+              aria-label="Label snapshot periode"
+              className="w-52 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const snap = buildPeriodSnapshot({
+                  label: snapshotLabelInput,
+                  rows,
+                  sourceName,
+                  period,
+                  statuses,
+                  sent,
+                  resp,
+                  respMap,
+                  slaHoursThreshold,
+                  slaWorkingHoursOnly,
+                });
+                onSavePeriodSnapshot(snap);
+                setSnapshotLabelInput('');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] whitespace-nowrap"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              Simpan Snapshot Periode Ini
+            </button>
+          </div>
+        </div>
+
+        {periodSnapshots.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-subtle)] p-5 text-center text-xs text-[var(--muted)]">
+            Belum ada snapshot tersimpan. Klik <strong>Simpan Snapshot Periode Ini</strong> untuk
+            mengabadikan performa periode aktif sebelum beralih ke dataset bulan berikutnya.
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {periodSnapshots.map((snap) => (
+                <div
+                  key={snap.id}
+                  className="flex items-start justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="truncate text-xs font-bold text-[var(--text)]">{snap.label}</div>
+                    <div className="truncate text-[11px] text-[var(--muted)]">
+                      {snap.periodLabel} · {snap.sourceName}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 font-mono-num text-[11px]">
+                      <span className="font-bold text-[var(--accent)]">
+                        {snap.avgRating != null ? snap.avgRating.toFixed(2) : '–'}★
+                      </span>
+                      <span className="text-[var(--muted)]">{snap.total} tiket</span>
+                      <span className="text-[var(--success)]">{snap.donePct}% selesai</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onDeletePeriodSnapshot(snap.id)}
+                    aria-label={`Hapus snapshot ${snap.label}`}
+                    title="Hapus snapshot"
+                    className="rounded-md p-1 text-[var(--muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {baselineSnap && (
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[var(--text)]">
+                    <ArrowRightLeft className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    <span>Perbandingan Snapshot</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <label className="inline-flex items-center gap-1.5 text-[var(--muted)]">
+                      <span>Baseline A:</span>
+                      <select
+                        value={effectiveBaselineId}
+                        onChange={(e) => setCompareBaselineId(e.target.value)}
+                        aria-label="Pilih snapshot baseline A"
+                        className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                      >
+                        {periodSnapshots.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <span className="text-[var(--muted)]">vs</span>
+                    <label className="inline-flex items-center gap-1.5 text-[var(--muted)]">
+                      <span>Pembanding B:</span>
+                      <select
+                        value={effectiveTargetId}
+                        onChange={(e) => setCompareTargetId(e.target.value)}
+                        aria-label="Pilih snapshot pembanding B"
+                        className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                      >
+                        <option value="__current">Periode Aktif Saat Ini</option>
+                        {periodSnapshots.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+                  {[
+                    {
+                      label: 'Rata-rata CSAT',
+                      aVal: baselineSnap.avgRating != null ? baselineSnap.avgRating.toFixed(2) : '–',
+                      bVal: targetSnap.avgRating != null ? targetSnap.avgRating.toFixed(2) : '–',
+                      delta:
+                        baselineSnap.avgRating != null && targetSnap.avgRating != null
+                          ? targetSnap.avgRating - baselineSnap.avgRating
+                          : null,
+                      digits: 2,
+                      suffix: '',
+                      higherIsBetter: true,
+                    },
+                    {
+                      label: 'Rating ≤ 2 (%)',
+                      aVal: baselineSnap.lowPct != null ? `${baselineSnap.lowPct.toFixed(1)}%` : '–',
+                      bVal: targetSnap.lowPct != null ? `${targetSnap.lowPct.toFixed(1)}%` : '–',
+                      delta:
+                        baselineSnap.lowPct != null && targetSnap.lowPct != null
+                          ? targetSnap.lowPct - baselineSnap.lowPct
+                          : null,
+                      digits: 1,
+                      suffix: '%',
+                      higherIsBetter: false,
+                    },
+                    {
+                      label: 'Penyelesaian (%)',
+                      aVal: `${baselineSnap.donePct}%`,
+                      bVal: `${targetSnap.donePct}%`,
+                      delta: targetSnap.donePct - baselineSnap.donePct,
+                      digits: 0,
+                      suffix: '%',
+                      higherIsBetter: true,
+                    },
+                    {
+                      label: 'Lewat SLA',
+                      aVal: String(baselineSnap.slaBreachCount),
+                      bVal: String(targetSnap.slaBreachCount),
+                      delta: targetSnap.slaBreachCount - baselineSnap.slaBreachCount,
+                      digits: 0,
+                      suffix: '',
+                      higherIsBetter: false,
+                    },
+                    {
+                      label: 'Total / Isi Form',
+                      aVal: `${baselineSnap.total} / ${baselineSnap.formResponseCount}`,
+                      bVal: `${targetSnap.total} / ${targetSnap.formResponseCount}`,
+                      delta: targetSnap.total - baselineSnap.total,
+                      digits: 0,
+                      suffix: ' tiket',
+                      neutral: true,
+                    },
+                  ].map((item) => {
+                    const hasDelta = item.delta !== null && !Number.isNaN(item.delta);
+                    const deltaNum = item.delta ?? 0;
+                    const isPositive = deltaNum > 0;
+                    const isGood =
+                      item.neutral || deltaNum === 0
+                        ? null
+                        : item.higherIsBetter
+                          ? deltaNum > 0
+                          : deltaNum < 0;
+                    return (
+                      <div
+                        key={item.label}
+                        className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 space-y-1"
+                      >
+                        <div className="text-[11px] font-medium text-[var(--muted)]">
+                          {item.label}
+                        </div>
+                        <div className="font-mono-num text-sm font-bold text-[var(--text)]">
+                          {item.bVal}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
+                          <span className="font-mono-num text-[var(--muted)]">
+                            A: {item.aVal}
+                          </span>
+                          {hasDelta && (
+                            <span
+                              className={`font-mono-num font-bold ${
+                                isGood === null
+                                  ? 'text-[var(--muted)]'
+                                  : isGood
+                                    ? 'text-[var(--success)]'
+                                    : 'text-[var(--danger)]'
+                              }`}
+                            >
+                              {isPositive ? '+' : ''}
+                              {deltaNum.toFixed(item.digits)}
+                              {item.suffix}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {(baselineSnap.topTopics.length > 0 || targetSnap.topTopics.length > 0) && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-[11px]">
+                    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                      <span className="font-bold text-[var(--muted)]">
+                        Top Keluhan {baselineSnap.label}:
+                      </span>{' '}
+                      <span className="text-[var(--text)]">
+                        {baselineSnap.topTopics.length
+                          ? baselineSnap.topTopics.map((t) => `${t.topic} (${t.count})`).join(' · ')
+                          : '–'}
+                      </span>
+                    </div>
+                    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                      <span className="font-bold text-[var(--muted)]">
+                        Top Keluhan {targetSnap.label}:
+                      </span>{' '}
+                      <span className="text-[var(--text)]">
+                        {targetSnap.topTopics.length
+                          ? targetSnap.topTopics.map((t) => `${t.topic} (${t.count})`).join(' · ')
+                          : '–'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
       </div>
     </div>
   );

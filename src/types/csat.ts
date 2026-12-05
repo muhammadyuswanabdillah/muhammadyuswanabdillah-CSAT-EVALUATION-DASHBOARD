@@ -180,3 +180,23 @@ export interface TicketCollabState {
   updatedByUid: string;
   updatedByName: string;
 }
+
+export interface PeriodSnapshot {
+  id: string;
+  label: string;
+  savedAt: string;
+  sourceName: string;
+  periodLabel: string;
+  total: number;
+  ratedCount: number;
+  avgRating: number | null;
+  lowCount: number;
+  lowPct: number | null;
+  highPct: number | null;
+  doneCount: number;
+  donePct: number;
+  slaBreachCount: number;
+  formResponseCount: number;
+  topTopics: Array<{ topic: string; count: number }>;
+}
+

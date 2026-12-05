@@ -1,7 +1,27 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Search, RotateCcw, Check, Info, Filter, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
+import {
+  Search,
+  RotateCcw,
+  Check,
+  Info,
+  Filter,
+  X,
+  Download,
+  Upload,
+  AlertTriangle,
+  CheckCircle2,
+} from 'lucide-react';
 import type { TicketRow } from '../types/csat';
-import { nameOf, niceName, normPhone, phoneOf, validPhone } from '../utils/csatHelpers';
+import {
+  nameOf,
+  niceName,
+  normPhone,
+  parseCSV,
+  phoneOf,
+  toCSV,
+  validPhone,
+} from '../utils/csatHelpers';
 
 interface PhonesTabProps {
   rows: TicketRow[];
@@ -11,6 +31,9 @@ interface PhonesTabProps {
   names: Record<string, string>;
   onClearTicketFilters: () => void;
   onSaveRow: (row: TicketRow, newName: string, newPhone: string) => boolean;
+  onBatchSaveContacts: (
+    updates: Array<{ row: TicketRow; name?: string; phone?: string }>
+  ) => { updated: number; unchanged: number; invalidPhones: number };
   onResetRow: (row: TicketRow) => void;
   onResetAll: () => void;
 }
@@ -142,10 +165,16 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
   names,
   onClearTicketFilters,
   onSaveRow,
+  onBatchSaveContacts,
   onResetRow,
   onResetAll,
 }) => {
   const [query, setQuery] = useState('');
+  const [importNotice, setImportNotice] = useState<{
+    tone: 'success' | 'warning';
+    text: string;
+  } | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -166,12 +195,180 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
     });
   }, [rows, query, names, phones]);
 
+  const invalidRows = useMemo(
+    () => filtered.filter((r) => !validPhone(phoneOf(r, phones))),
+    [filtered, phones]
+  );
+
   const modifiedCount = Object.keys(phones).length + Object.keys(names).length;
+
+  const handleExportContacts = (onlyProblematic: boolean) => {
+    const targetRows = onlyProblematic ? invalidRows : filtered;
+    if (!targetRows.length) return;
+    const header = [
+      'Ticket No',
+      'Client Code',
+      'Client Name',
+      'Nama Asli',
+      'Nomor Asli',
+      'Nama Penerima (Edit)',
+      'Nomor WA (Edit)',
+      'Status Nomor',
+    ];
+    const table = [header].concat(
+      targetRows.map((r) => {
+        const curPhone = phoneOf(r, phones);
+        return [
+          r['Ticket No'],
+          r['Client Code'] || '',
+          r['Client Name'] || '',
+          r['Request For Name'] || '',
+          r['Client Employee Phone Number'] || '',
+          nameOf(r, names),
+          curPhone,
+          validPhone(curPhone) ? 'Valid' : curPhone ? 'Format Tidak Valid' : 'Kosong',
+        ];
+      })
+    );
+    const stamp = new Date().toISOString().slice(0, 10);
+    const fileName = onlyProblematic
+      ? `koreksi-nomor-bermasalah-${stamp}`
+      : `daftar-kontak-csat-${stamp}`;
+    try {
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(table), 'Kontak Penerima');
+      XLSX.writeFile(wb, `${fileName}.xlsx`);
+      setImportNotice({
+        tone: 'success',
+        text: `Berhasil export ${targetRows.length} baris kontak ke Excel (${fileName}.xlsx). Edit kolom "Nama Penerima (Edit)" atau "Nomor WA (Edit)" lalu import kembali.`,
+      });
+    } catch {
+      const blob = new Blob(['\uFEFF' + toCSV(table)], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${fileName}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      setImportNotice({
+        tone: 'success',
+        text: `Berhasil export ${targetRows.length} baris kontak ke CSV.`,
+      });
+    }
+  };
+
+  const handleImportFile = async (file: File) => {
+    try {
+      let objects: Array<Record<string, string>> = [];
+      if (/\.csv$/i.test(file.name)) {
+        const table = parseCSV((await file.text()).replace(/^\uFEFF/, ''));
+        if (table.length < 2) {
+          setImportNotice({ tone: 'warning', text: 'File CSV kosong atau tidak memiliki baris data.' });
+          return;
+        }
+        const headers = table[0].map((h) => String(h || '').trim());
+        objects = table.slice(1).map((cols) => {
+          const obj: Record<string, string> = {};
+          headers.forEach((h, i) => {
+            obj[h] = String(cols[i] ?? '').trim();
+          });
+          return obj;
+        });
+      } else {
+        const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, {
+          defval: '',
+          raw: false,
+        });
+        objects = raw.map((o) => {
+          const obj: Record<string, string> = {};
+          Object.keys(o).forEach((k) => {
+            obj[k.trim()] = String(o[k] ?? '').trim();
+          });
+          return obj;
+        });
+      }
+
+      const rowByTicket = new Map<string, TicketRow>();
+      rows.forEach((r) => {
+        rowByTicket.set(String(r['Ticket No'] || '').trim().toUpperCase(), r);
+      });
+
+      const pickField = (obj: Record<string, string>, patterns: RegExp[]): string | undefined => {
+        const entry = Object.entries(obj).find(([key]) => patterns.some((re) => re.test(key)));
+        return entry ? entry[1] : undefined;
+      };
+
+      const updates: Array<{ row: TicketRow; name?: string; phone?: string }> = [];
+      let notMatched = 0;
+
+      objects.forEach((obj) => {
+        const ticketVal = pickField(obj, [/^ticket\s*no$/i, /^nomor\s*tiket$/i]);
+        if (!ticketVal) return;
+        const matchedRow = rowByTicket.get(ticketVal.trim().toUpperCase());
+        if (!matchedRow) {
+          notMatched += 1;
+          return;
+        }
+        const newName = pickField(obj, [
+          /^nama\s*penerima\s*\(edit\)$/i,
+          /^nama\s*requestor$/i,
+          /^nama\s*penerima$/i,
+          /^nama$/i,
+        ]);
+        const newPhone = pickField(obj, [
+          /^nomor\s*wa\s*\(edit\)$/i,
+          /^nomor\s*penerima\s*wa$/i,
+          /^nomor\s*wa$/i,
+          /^no\s*hp$/i,
+          /^nomor$/i,
+        ]);
+        updates.push({
+          row: matchedRow,
+          ...(newName !== undefined ? { name: newName } : {}),
+          ...(newPhone !== undefined ? { phone: newPhone } : {}),
+        });
+      });
+
+      if (!updates.length) {
+        setImportNotice({
+          tone: 'warning',
+          text: 'Tidak ada baris dengan "Ticket No" yang cocok ditemukan di file import.',
+        });
+        return;
+      }
+
+      const res = onBatchSaveContacts(updates);
+      setImportNotice({
+        tone: res.invalidPhones > 0 ? 'warning' : 'success',
+        text: `Import selesai: ${res.updated} tiket diperbarui, ${res.unchanged} sama/tidak berubah${
+          res.invalidPhones > 0 ? `, ${res.invalidPhones} nomor tidak valid dilewati` : ''
+        }${notMatched > 0 ? `, ${notMatched} tiket tidak ditemukan` : ''}.`,
+      });
+    } catch (err) {
+      setImportNotice({
+        tone: 'warning',
+        text: `Gagal membaca file koreksi: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  };
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <div className="relative flex-1 min-w-[240px]">
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".xls,.xlsx,.csv"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleImportFile(f);
+          e.target.value = '';
+        }}
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <div className="relative flex-1 min-w-[220px]">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
           <input
             type="search"
@@ -182,16 +379,72 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
             className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] py-2 pl-9 pr-3 text-sm text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
           />
         </div>
-        <button
-          type="button"
-          onClick={onResetAll}
-          disabled={modifiedCount === 0}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          Kembalikan semua ke data asli
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={filtered.length === 0}
+            onClick={() => handleExportContacts(false)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export Kontak (.xlsx)
+          </button>
+          <button
+            type="button"
+            disabled={invalidRows.length === 0}
+            onClick={() => handleExportContacts(true)}
+            title="Export khusus baris yang nomornya kosong atau belum valid"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--warning)]/60 bg-[var(--warning-soft)] px-3 py-2 text-xs font-semibold text-[var(--warning)] transition-colors hover:border-[var(--warning)] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
+          >
+            <AlertTriangle className="h-3.5 w-3.5" />
+            Export Bermasalah ({invalidRows.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => importInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] whitespace-nowrap"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Import Koreksi (Excel/CSV)
+          </button>
+          <button
+            type="button"
+            onClick={onResetAll}
+            disabled={modifiedCount === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset Semua ({modifiedCount})
+          </button>
+        </div>
       </div>
+
+      {importNotice && (
+        <div
+          className={`flex items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs ${
+            importNotice.tone === 'success'
+              ? 'border-[var(--success)]/40 bg-[var(--success-soft)] text-[var(--success)]'
+              : 'border-[var(--warning)]/50 bg-[var(--warning-soft)] text-[var(--warning)]'
+          }`}
+        >
+          <div className="flex items-center gap-2 font-medium">
+            {importNotice.tone === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            ) : (
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+            )}
+            <span>{importNotice.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setImportNotice(null)}
+            aria-label="Tutup pesan import"
+            className="rounded p-0.5 hover:opacity-75"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {activeFilterLabels.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-4 py-2.5 text-xs">

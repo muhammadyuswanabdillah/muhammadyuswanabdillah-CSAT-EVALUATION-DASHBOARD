@@ -27,6 +27,9 @@ import {
   Repeat,
   ClipboardList,
   Share2,
+  CalendarClock,
+  Award,
+  Crosshair,
 } from 'lucide-react';
 import { STATUSES } from '../data/defaults';
 import type {
@@ -43,10 +46,12 @@ import {
   canEmail,
   emailsOf,
   findMatches,
+  getDefaultFollowUpSlotIso,
   getTicketSlaInfo,
   gVal,
   nameOf,
   needFu,
+  parseFollowUpDueStatus,
   phoneOf,
   ratingOf,
   statusOf,
@@ -70,6 +75,7 @@ interface TicketsTabProps {
   via: Record<string, string>;
   phones: Record<string, string>;
   names: Record<string, string>;
+  followUpDue: Record<string, string>;
   history: Record<string, TicketActivityEntry[]>;
   resp: FormResponse[];
   respMap: RespColMap;
@@ -77,6 +83,7 @@ interface TicketsTabProps {
   maxCaseLen: number;
   fuDaysThreshold: number;
   slaHoursThreshold: number;
+  slaWorkingHoursOnly: boolean;
   pageSize: number;
   onChangeSearch: (v: string) => void;
   onChangeRatings: (v: string[]) => void;
@@ -90,9 +97,11 @@ interface TicketsTabProps {
   onChangeMaxCaseLen: (v: number) => void;
   onChangeFuDays: (v: number) => void;
   onChangeSlaHours: (v: number) => void;
+  onChangeSlaWorkingHoursOnly: (v: boolean) => void;
   onChangePageSize: (v: number) => void;
   onChangeStatus: (row: TicketRow, status: TicketStatus) => void;
   onChangeNote: (row: TicketRow, note: string) => void;
+  onChangeFollowUpDue: (row: TicketRow, dueAt: string) => void;
   onCommitNoteHistory: (row: TicketRow, prevNote: string, nextNote: string) => void;
   onBulkChangeStatus: (rowsToUpdate: TicketRow[], status: TicketStatus) => void;
   onBulkAddNote: (rowsToUpdate: TicketRow[], noteText: string, mode: BulkNoteMode) => void;
@@ -109,6 +118,7 @@ interface TicketsTabProps {
   onOpenFormModal: (row: TicketRow) => void;
   onOpenRepeatCase: (clientCode: string, clientName: string, list: TicketRow[]) => void;
   onOpenDailyDigest: () => void;
+  onFocusAgentTasks: (agent: string) => void;
 }
 
 export const TicketsTab: React.FC<TicketsTabProps> = ({
@@ -128,6 +138,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   via,
   phones,
   names,
+  followUpDue,
   history,
   resp,
   respMap,
@@ -135,6 +146,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   maxCaseLen,
   fuDaysThreshold,
   slaHoursThreshold,
+  slaWorkingHoursOnly,
   pageSize,
   onChangeSearch,
   onChangeRatings,
@@ -148,9 +160,11 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onChangeMaxCaseLen,
   onChangeFuDays,
   onChangeSlaHours,
+  onChangeSlaWorkingHoursOnly,
   onChangePageSize,
   onChangeStatus,
   onChangeNote,
+  onChangeFollowUpDue,
   onCommitNoteHistory,
   onBulkChangeStatus,
   onBulkAddNote,
@@ -167,10 +181,13 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onOpenFormModal,
   onOpenRepeatCase,
   onOpenDailyDigest,
+  onFocusAgentTasks,
 }) => {
   const [ratingPopOpen, setRatingPopOpen] = useState(false);
   const [statusPopOpen, setStatusPopOpen] = useState(false);
   const [agentPopOpen, setAgentPopOpen] = useState(false);
+  const [showScorecard, setShowScorecard] = useState(false);
+  const [editingScheduleTicketNo, setEditingScheduleTicketNo] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
   // Multi-select & bulk actions state
@@ -320,12 +337,63 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     const nSent = rows.length - nNew;
     const nDone = rows.filter((r) => statusOf(r, statuses, sent) === 'Selesai').length;
     const nFu = rows.filter((r) => needFu(r, statuses, sent, fuDaysThreshold)).length;
-    const nSla = rows.filter((r) =>
-      getTicketSlaInfo(r, statuses, sent, slaHoursThreshold).breached
+    const nSla = rows.filter(
+      (r) => getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly).breached
     ).length;
+    const nDueToday = rows.filter((r) => {
+      const st = statusOf(r, statuses, sent);
+      return (
+        st !== 'Selesai' &&
+        Boolean(parseFollowUpDueStatus(followUpDue[r['Ticket No']])?.isDueOrOverdue)
+      );
+    }).length;
     const nBadPh = rows.filter((r) => !validPhone(phoneOf(r, phones))).length;
-    return { total: rows.length, avg, low, nSent, nNew, nDone, nFu, nSla, nBadPh };
-  }, [rows, statuses, sent, fuDaysThreshold, slaHoursThreshold, phones]);
+    return { total: rows.length, avg, low, nSent, nNew, nDone, nFu, nSla, nDueToday, nBadPh };
+  }, [rows, statuses, sent, fuDaysThreshold, slaHoursThreshold, slaWorkingHoursOnly, followUpDue, phones]);
+
+  const agentScorecard = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        agent: string;
+        total: number;
+        low: number;
+        pending: number;
+        resolved: number;
+        slaBreach: number;
+        dueToday: number;
+      }
+    >();
+    rows.forEach((r) => {
+      const agent = String(r['Resolver'] || '').trim() || '(kosong)';
+      const st = statusOf(r, statuses, sent);
+      const n = ratingOf(r);
+      const k = r['Ticket No'];
+      const cur = map.get(agent) || {
+        agent,
+        total: 0,
+        low: 0,
+        pending: 0,
+        resolved: 0,
+        slaBreach: 0,
+        dueToday: 0,
+      };
+      cur.total += 1;
+      if (n !== null && n <= 2) cur.low += 1;
+      if (st === 'Belum' || st === 'Dikirim') cur.pending += 1;
+      if (st === 'Dibalas' || st === 'Selesai') cur.resolved += 1;
+      if (getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly).breached) {
+        cur.slaBreach += 1;
+      }
+      if (st !== 'Selesai' && parseFollowUpDueStatus(followUpDue[k])?.isDueOrOverdue) {
+        cur.dueToday += 1;
+      }
+      map.set(agent, cur);
+    });
+    return [...map.values()].sort(
+      (a, b) => b.pending - a.pending || b.slaBreach - a.slaBreach || b.total - a.total
+    );
+  }, [rows, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly, followUpDue]);
 
   const toggleSort = (k: SortKey) => {
     if (sortKey === k) {
@@ -357,6 +425,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     __fu: 'Follow-up',
     __ph: 'Nomor bermasalah',
     __sla: 'Lewat SLA',
+    __due_today: 'Jatuh Tempo Hari Ini',
   };
   const statusLabel =
     selectedStatuses.length === 0
@@ -396,6 +465,10 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     selectedRatings.length === 0 &&
     selectedStatuses.length === 1 &&
     selectedStatuses[0] === '__sla';
+  const isDueTodayPreset =
+    selectedRatings.length === 0 &&
+    selectedStatuses.length === 1 &&
+    selectedStatuses[0] === '__due_today';
 
   const pageNums = useMemo(() => {
     const nums: number[] = [];
@@ -433,7 +506,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   return (
     <div className="space-y-4">
       {/* KPI Metrics Grid */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-9">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 lg:grid-cols-5">
         {[
           { label: 'Total tiket', val: kpis.total, accent: 'text-[var(--text)]' },
           { label: 'Rata-rata CSAT', val: kpis.avg, accent: 'text-[var(--accent)]' },
@@ -455,9 +528,14 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
             accent: kpis.nFu > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]',
           },
           {
-            label: `Lewat SLA (>${slaHoursThreshold}j)`,
+            label: `Lewat SLA (>${slaHoursThreshold}j${slaWorkingHoursOnly ? ' kerja' : ''})`,
             val: kpis.nSla,
             accent: kpis.nSla > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]',
+          },
+          {
+            label: 'Jatuh tempo FU',
+            val: kpis.nDueToday,
+            accent: kpis.nDueToday > 0 ? 'text-[var(--warning)]' : 'text-[var(--muted)]',
           },
           {
             label: 'Nomor bermasalah',
@@ -476,6 +554,127 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
           </div>
         ))}
       </div>
+
+      {/* Collapsible Agent L1 Scorecard & Quick Focus */}
+      {agentScorecard.length > 0 && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowScorecard((o) => !o)}
+            aria-expanded={showScorecard}
+            className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-[var(--surface-subtle)]"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <Award className="h-4 w-4 text-[var(--accent)] shrink-0" />
+              <span className="text-xs font-bold text-[var(--text)]">
+                Scorecard &amp; Fokus Tugas per Agent L1 ({agentScorecard.length} Agent)
+              </span>
+              <span className="hidden sm:inline text-[11px] text-[var(--muted)]">
+                · Ringkasan beban tiket, SLA &amp; progres tindak lanjut tiap agent
+              </span>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)]">
+              {showScorecard ? 'Tutup Scorecard' : 'Buka Scorecard'}
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${showScorecard ? 'rotate-180' : ''}`}
+              />
+            </span>
+          </button>
+
+          {showScorecard && (
+            <div className="border-t border-[var(--border)] overflow-x-auto">
+              <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                    <th className="px-4 py-2">Agent L1</th>
+                    <th className="px-3 py-2 text-right">Total</th>
+                    <th className="px-3 py-2 text-right">Rating ≤ 2</th>
+                    <th className="px-3 py-2 text-right">Belum/Dikirim</th>
+                    <th className="px-3 py-2 text-right">Selesai/Dibalas</th>
+                    <th className="px-3 py-2 text-right">Lewat SLA</th>
+                    <th className="px-3 py-2 text-right">Jatuh Tempo</th>
+                    <th className="px-4 py-2 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {agentScorecard.map((ag) => {
+                    const resolvedPct = ag.total > 0 ? Math.round((ag.resolved / ag.total) * 100) : 0;
+                    const isFocused =
+                      selectedAgents.length === 1 &&
+                      selectedAgents[0] === ag.agent &&
+                      selectedStatuses.slice().sort().join(',') === 'Belum,Dikirim';
+                    return (
+                      <tr
+                        key={ag.agent}
+                        className={`border-b border-[var(--border)] last:border-b-0 ${
+                          isFocused ? 'bg-[var(--accent-soft)]/35' : 'hover:bg-[var(--surface-subtle)]'
+                        }`}
+                      >
+                        <td className="px-4 py-2 font-semibold text-[var(--text)]">{ag.agent}</td>
+                        <td className="px-3 py-2 text-right font-mono-num text-[var(--text)]">
+                          {ag.total}
+                        </td>
+                        <td
+                          className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                            ag.low > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]'
+                          }`}
+                        >
+                          {ag.low}
+                        </td>
+                        <td
+                          className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                            ag.pending > 0 ? 'text-[var(--warning)]' : 'text-[var(--muted)]'
+                          }`}
+                        >
+                          {ag.pending}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-num">
+                          <span className="font-semibold text-[var(--success)]">{resolvedPct}%</span>{' '}
+                          <span className="text-[var(--muted)]">({ag.resolved})</span>
+                        </td>
+                        <td
+                          className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                            ag.slaBreach > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]'
+                          }`}
+                        >
+                          {ag.slaBreach}
+                        </td>
+                        <td
+                          className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                            ag.dueToday > 0 ? 'text-[var(--warning)]' : 'text-[var(--muted)]'
+                          }`}
+                        >
+                          {ag.dueToday}
+                        </td>
+                        <td className="px-4 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isFocused) {
+                                onClearAllFilters();
+                              } else {
+                                onFocusAgentTasks(ag.agent);
+                              }
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                              isFocused
+                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                            }`}
+                          >
+                            <Crosshair className="h-3 w-3" />
+                            {isFocused ? 'Reset Fokus' : 'Fokus Tugas'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Filter & Controls Toolbar */}
       <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
@@ -560,6 +759,30 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
           >
             <Clock className="h-3.5 w-3.5" />
             Lewat SLA (&gt; {slaHoursThreshold}j)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (isDueTodayPreset) {
+                onChangeStatuses([]);
+              } else {
+                onChangeRatings([]);
+                onChangeStatuses(['__due_today']);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              isDueTodayPreset
+                ? 'border-[var(--warning)] bg-[var(--warning-soft)] text-[var(--warning)]'
+                : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)] hover:border-[var(--warning)]/60 hover:text-[var(--warning)]'
+            }`}
+          >
+            <CalendarClock className="h-3.5 w-3.5" />
+            <span>Jatuh Tempo Hari Ini</span>
+            {kpis.nDueToday > 0 && (
+              <span className="rounded bg-[var(--warning)] px-1.5 py-0.5 font-mono-num text-[10px] font-bold leading-none text-white">
+                {kpis.nDueToday}
+              </span>
+            )}
           </button>
 
           {hasAnyFilter && (
@@ -710,6 +933,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                   { val: 'Selesai', label: 'Selesai' },
                   { val: '__fu', label: 'Perlu follow-up' },
                   { val: '__sla', label: 'Lewat SLA' },
+                  { val: '__due_today', label: 'Jatuh Tempo Hari Ini' },
                   { val: '__ph', label: 'Nomor bermasalah' },
                 ].map((item) => {
                   const checked = selectedStatuses.includes(item.val);
@@ -886,6 +1110,19 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                 className="w-14 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 text-center font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
               />
               <span>jam</span>
+            </label>
+
+            <label
+              className="inline-flex items-center gap-1.5 cursor-pointer"
+              title="Hitung SLA hanya selama hari & jam kerja L1 DMS: Senin–Sabtu, 08:00–20:00 WIB (Minggu & luar jam kerja dikecualikan)"
+            >
+              <input
+                type="checkbox"
+                checked={slaWorkingHoursOnly}
+                onChange={(e) => onChangeSlaWorkingHoursOnly(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-[var(--border)]"
+              />
+              <span>Jam kerja L1 (Sen–Sab 08–20 WIB)</span>
             </label>
           </div>
 
@@ -1246,7 +1483,15 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                 const emailReady = canEmail(r, phones);
 
                 const isSelected = selectedSet.has(k);
-                const sla = getTicketSlaInfo(r, statuses, sent, slaHoursThreshold);
+                const sla = getTicketSlaInfo(
+                  r,
+                  statuses,
+                  sent,
+                  slaHoursThreshold,
+                  slaWorkingHoursOnly
+                );
+                const dueInfo = parseFollowUpDueStatus(followUpDue[k]);
+                const isEditingSchedule = editingScheduleTicketNo === k;
                 const histEntries = history[k] || [];
                 const clientCodeKey = String(r['Client Code'] || '').trim().toUpperCase();
                 const repeatTickets = clientCodeKey ? clientTicketMap.get(clientCodeKey) || [] : [];
@@ -1442,6 +1687,77 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                         aria-label={`Catatan ${k}`}
                         className="mt-1.5 w-full resize-y rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
                       />
+
+                      {dueInfo && !isEditingSchedule && (
+                        <div className="mt-1.5 flex items-center justify-between gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-1 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => setEditingScheduleTicketNo(k)}
+                            title="Klik untuk ubah jadwal follow-up / telepon ulang"
+                            className={`inline-flex items-center gap-1 truncate font-semibold ${
+                              st !== 'Selesai' && dueInfo.isOverdue
+                                ? 'text-[var(--danger)]'
+                                : st !== 'Selesai' && dueInfo.isToday
+                                  ? 'text-[var(--warning)]'
+                                  : 'text-[var(--accent)]'
+                            }`}
+                          >
+                            <CalendarClock className="h-3 w-3 shrink-0" />
+                            <span className="truncate font-mono-num">{dueInfo.label}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onChangeFollowUpDue(r, '')}
+                            aria-label={`Hapus jadwal follow-up ${k}`}
+                            title="Hapus jadwal follow-up"
+                            className="rounded p-0.5 text-[var(--muted)] hover:text-[var(--danger)]"
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </button>
+                        </div>
+                      )}
+
+                      {!dueInfo && !isEditingSchedule && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingScheduleTicketNo(k)}
+                          className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-[var(--muted)] hover:text-[var(--accent)]"
+                        >
+                          <CalendarClock className="h-3 w-3" />
+                          + Jadwal FU
+                        </button>
+                      )}
+
+                      {isEditingSchedule && (
+                        <div className="mt-1.5 space-y-1 rounded-md border border-[var(--accent)]/40 bg-[var(--surface-subtle)] p-1.5">
+                          <input
+                            type="datetime-local"
+                            value={followUpDue[k] || ''}
+                            onChange={(e) => onChangeFollowUpDue(r, e.target.value)}
+                            aria-label={`Jadwal follow-up ${k}`}
+                            className="w-full rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono-num text-[10px] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                          />
+                          <div className="flex items-center justify-between gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onChangeFollowUpDue(r, getDefaultFollowUpSlotIso(1, 9, 0));
+                                setEditingScheduleTicketNo(null);
+                              }}
+                              className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)] hover:border-[var(--accent)]"
+                            >
+                              Besok 09:00
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingScheduleTicketNo(null)}
+                              className="rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)] hover:text-[var(--text)]"
+                            >
+                              Tutup
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </td>
 
                     <td className="px-3 py-3 align-top">
