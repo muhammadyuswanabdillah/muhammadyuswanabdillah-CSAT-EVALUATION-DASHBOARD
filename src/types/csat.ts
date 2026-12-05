@@ -142,6 +142,7 @@ export interface TeamWorkspaceMeta {
   tplReminder?: string;
   tplEmailSubject: string;
   tplEmailBody: string;
+  formUrl?: string;
   respUrl: string;
   updatedAt?: Date | null;
   updatedByUid: string;

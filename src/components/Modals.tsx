@@ -1410,6 +1410,7 @@ export const CallResultModal: React.FC<CallResultModalProps> = ({
 /* ===== 10. Pre-filled Embedded Google Form Modal ===== */
 interface FormEmbedModalProps {
   row: TicketRow | null;
+  formUrl?: string;
   hasResponded: boolean;
   isLoadingSheet: boolean;
   onRefreshResponses: () => void;
@@ -1418,6 +1419,7 @@ interface FormEmbedModalProps {
 
 export const FormEmbedModal: React.FC<FormEmbedModalProps> = ({
   row,
+  formUrl,
   hasResponded,
   isLoadingSheet,
   onRefreshResponses,
@@ -1434,8 +1436,8 @@ export const FormEmbedModal: React.FC<FormEmbedModalProps> = ({
 
   if (!row) return null;
 
-  const embedUrl = buildPrefilledFormUrl(row, true);
-  const externalUrl = buildPrefilledFormUrl(row, false);
+  const embedUrl = buildPrefilledFormUrl(row, true, formUrl);
+  const externalUrl = buildPrefilledFormUrl(row, false, formUrl);
 
   return (
     <div

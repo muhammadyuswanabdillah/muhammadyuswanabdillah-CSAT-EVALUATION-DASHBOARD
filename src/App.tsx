@@ -42,11 +42,13 @@ import {
   DEFAULT_REMINDER_TEMPLATE,
   DEFAULT_SOURCE,
   DEFAULT_TEMPLATE,
+  FORM_URL,
   GROUP_LABELS,
   LAYOUT_OPTIONS,
   MAX_BANNER,
   RESP_DEFAULT_URL,
   STORAGE_KEYS,
+  normalizeFormUrl,
   normalizeRespSheetUrl,
 } from './data/defaults';
 import type {
@@ -523,6 +525,15 @@ export default function App() {
     return a && b && a <= b ? { a, b } : null;
   }, [chartFrom, chartTo]);
 
+  const [formUrl, setFormUrl] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.FORM_URL);
+      return normalizeFormUrl(saved || FORM_URL);
+    } catch {
+      return FORM_URL;
+    }
+  });
+
   // Responses Form state
   const [respUrl, setRespUrl] = useState<string>(() => {
     try {
@@ -919,6 +930,10 @@ export default function App() {
               }
             : prev
         );
+        if (meta.formUrl) {
+          const resolvedFormUrl = normalizeFormUrl(meta.formUrl);
+          setFormUrl((prev) => (prev !== resolvedFormUrl ? resolvedFormUrl : prev));
+        }
         if (meta.respUrl) {
           const resolvedRespUrl = normalizeRespSheetUrl(meta.respUrl);
           setRespUrl((prev) => (prev !== resolvedRespUrl ? resolvedRespUrl : prev));
@@ -1189,6 +1204,7 @@ export default function App() {
         tplReminder,
         tplEmailSubject: tplEmail.subject,
         tplEmailBody: tplEmail.body,
+        formUrl,
         respUrl,
         statuses,
         notes,
@@ -1340,6 +1356,7 @@ export default function App() {
         tplReminder,
         tplEmailSubject: tplEmail.subject,
         tplEmailBody: tplEmail.body,
+        formUrl,
         respUrl,
       });
       notify(`${touched.length} tiket & pengaturan lokal digabungkan ke Cloud`, 'success');
@@ -1672,6 +1689,7 @@ export default function App() {
               tplReminder,
               tplEmail,
               theme,
+              formUrl,
               respUrl,
               target,
               slaHours: slaHoursThreshold,
@@ -1695,6 +1713,7 @@ export default function App() {
       tplReminder,
       tplEmail,
       theme,
+      formUrl,
       respUrl,
       target,
       slaHoursThreshold,
@@ -1719,6 +1738,7 @@ export default function App() {
         tplReminder,
         tplEmail,
         target,
+        formUrl,
         respUrl,
         slaHoursThreshold,
         history,
@@ -1738,6 +1758,7 @@ export default function App() {
       tplReminder,
       tplEmail,
       target,
+      formUrl,
       respUrl,
       slaHoursThreshold,
       history,
@@ -1942,6 +1963,9 @@ export default function App() {
               });
             }
             if (w.theme) setTheme(w.theme);
+            if (typeof w.formUrl === 'string' && w.formUrl.trim()) {
+              setFormUrl(normalizeFormUrl(w.formUrl));
+            }
             if (w.respUrl) setRespUrl(normalizeRespSheetUrl(w.respUrl));
             if (typeof w.target === 'number') setTarget(w.target);
             if (typeof w.slaHours === 'number' && w.slaHours >= 1) {
@@ -1976,6 +2000,9 @@ export default function App() {
                 if (w.tplEmail.body) {
                   localStorage.setItem(STORAGE_KEYS.TPL_EMAIL_BODY, w.tplEmail.body);
                 }
+              }
+              if (typeof w.formUrl === 'string' && w.formUrl.trim()) {
+                localStorage.setItem(STORAGE_KEYS.FORM_URL, normalizeFormUrl(w.formUrl));
               }
               if (w.respUrl) {
                 localStorage.setItem(STORAGE_KEYS.RESP_URL, normalizeRespSheetUrl(w.respUrl));
@@ -2782,7 +2809,8 @@ export default function App() {
       truncateCase,
       maxCaseLen,
       sent,
-      statuses
+      statuses,
+      formUrl
     );
     let text = full;
     if (encodeURIComponent(text).length > 1800) {
@@ -3462,6 +3490,31 @@ export default function App() {
       }
       syncTpl({ tplLow: next.low, tplMid: next.mid });
     }
+  };
+
+  const handleSaveFormUrl = (nextUrl: string) => {
+    const normalized = normalizeFormUrl(nextUrl);
+    setFormUrl(normalized);
+    try {
+      if (normalized === FORM_URL) localStorage.removeItem(STORAGE_KEYS.FORM_URL);
+      else localStorage.setItem(STORAGE_KEYS.FORM_URL, normalized);
+    } catch {
+      // ignore
+    }
+    if (cloudUser && activeWorkspaceId && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
+      syncWorkspaceSettings(activeWorkspaceId, cloudUser, { formUrl: normalized }).catch(
+        (err) => {
+          const msg = markCloudQuotaHit(err);
+          notify(`Gagal sinkron link form ke Cloud: ${msg}`, 'warning');
+        }
+      );
+    }
+    notify(
+      normalized === FORM_URL
+        ? 'Link Google Form dikembalikan ke bawaan'
+        : 'Link Google Form berhasil disimpan & otomatis dipakai pada {link_form}',
+      'success'
+    );
   };
 
   const activeMeta = TAB_META.find((t) => t.key === activeTab) || TAB_META[0];
@@ -4518,7 +4571,7 @@ export default function App() {
                 onSendWA={(i) =>
                   openWA(
                     i,
-                    buildMessage(rows[i], template, tplR, names, truncateCase, maxCaseLen),
+                    buildMessage(rows[i], template, tplR, names, truncateCase, maxCaseLen, undefined, formUrl),
                     undefined,
                     'initial'
                   )
@@ -4533,7 +4586,8 @@ export default function App() {
                       truncateCase,
                       maxCaseLen,
                       sent,
-                      statuses
+                      statuses,
+                      formUrl
                     ),
                     undefined,
                     'reminder'
@@ -4549,7 +4603,8 @@ export default function App() {
                       truncateCase,
                       maxCaseLen,
                       sent,
-                      statuses
+                      statuses,
+                      formUrl
                     ),
                     undefined,
                     'followup'
@@ -4647,9 +4702,11 @@ export default function App() {
                 tplFollowup={tplFollowup}
                 tplReminder={tplReminder}
                 tplEmail={tplEmail}
+                formUrl={formUrl}
                 truncateCase={truncateCase}
                 maxCaseLen={maxCaseLen}
                 onSaveTemplate={handleSaveTemplate}
+                onSaveFormUrl={handleSaveFormUrl}
                 onNotify={notify}
               />
             )}
@@ -4722,7 +4779,8 @@ export default function App() {
                   truncateCase,
                   maxCaseLen,
                   sent,
-                  statuses
+                  statuses,
+                  formUrl
                 )
               : (queue ? queue.mode : previewMode) === 'followup'
                 ? buildFollowupMessage(
@@ -4732,9 +4790,10 @@ export default function App() {
                     truncateCase,
                     maxCaseLen,
                     sent,
-                    statuses
+                    statuses,
+                    formUrl
                   )
-                : buildMessage(previewRow, template, tplR, names, truncateCase, maxCaseLen)
+                : buildMessage(previewRow, template, tplR, names, truncateCase, maxCaseLen, undefined, formUrl)
             : ''
         }
         initialPhone={previewRow ? phoneOf(previewRow, phones) : ''}
@@ -4745,10 +4804,10 @@ export default function App() {
         onSavePhone={handleSetPhone}
         onResetTemplate={(r) =>
           (queue ? queue.mode : previewMode) === 'reminder'
-            ? buildReminderMessage(r, tplReminder, names, truncateCase, maxCaseLen, sent, statuses)
+            ? buildReminderMessage(r, tplReminder, names, truncateCase, maxCaseLen, sent, statuses, formUrl)
             : (queue ? queue.mode : previewMode) === 'followup'
-              ? buildFollowupMessage(r, tplFollowup, names, truncateCase, maxCaseLen, sent, statuses)
-              : buildMessage(r, template, tplR, names, truncateCase, maxCaseLen)
+              ? buildFollowupMessage(r, tplFollowup, names, truncateCase, maxCaseLen, sent, statuses, formUrl)
+              : buildMessage(r, template, tplR, names, truncateCase, maxCaseLen, undefined, formUrl)
         }
         onSendWA={(txt, ph) => {
           if (previewIdx === null || !previewRow) return;
@@ -4829,6 +4888,7 @@ export default function App() {
 
       <FormEmbedModal
         row={formEmbedRow}
+        formUrl={formUrl}
         hasResponded={
           formEmbedRow ? findMatches(formEmbedRow, resp, respMap, rows).length > 0 : false
         }

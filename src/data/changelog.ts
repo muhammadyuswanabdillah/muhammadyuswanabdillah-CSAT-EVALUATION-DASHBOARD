@@ -21,13 +21,35 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    id: '2026-12-05-v27',
+    date: '05 Desember 2026',
+    isoDate: '2026-12-05',
+    version: 'v2.7',
+    summary:
+      'Penambahan pengaturan ubah Link Google Form ({link_form}) di menu Template WA & Email yang terhubung ke seluruh pesan WhatsApp, Email, tombol Isi Form, serta Tim Cloud.',
+    isLatest: true,
+    items: [
+      {
+        id: 'upd-custom-form-url',
+        category: 'Fitur Baru',
+        area: 'Template WA & Email',
+        title: 'Pengaturan Ganti Link Google Form yang Dikirim ke User',
+        description:
+          'Menambahkan kartu khusus Link Google Form yang Dikirim ke User di menu Template WA & Email agar tim dapat mengganti URL form kapan saja tanpa mengedit kode atau tiap template satu per satu.',
+        details: [
+          'Tautan baru otomatis menggantikan variabel {link_form} pada pesan WA Umum, Rating 1–2, Rating 3, Pengingat Follow-up, Reminder WA, Email Follow-up, serta modal Isi Form.',
+          'Tersedia tombol Tes Buka Form dan Kembalikan link bawaan, serta tersimpan di browser, cadangan JSON/Google Drive, dan sinkronisasi Tim Cloud.',
+        ],
+      },
+    ],
+  },
+  {
     id: '2026-12-05-v26',
     date: '05 Desember 2026',
     isoDate: '2026-12-05',
     version: 'v2.6',
     summary:
       'Penambahan pencatatan hasil panggilan cepat setelah Call, auto-update status ke Dibalas saat form terisi, embed Google Form pre-fill, deteksi Repeat Case distributor, serta Rekap Harian siap kirim ke grup WA Leader.',
-    isLatest: true,
     items: [
       {
         id: 'upd-call-outcome-logger',

@@ -168,6 +168,13 @@ const GUIDE_SECTIONS = [
     icon: FileEdit,
     items: [
       <>
+        <strong>Ganti Link Google Form ({'{link_form}'})</strong>: di bagian atas menu{' '}
+        <strong>Template WA &amp; Email</strong>, tempel tautan Google Form baru lalu klik{' '}
+        <strong>Simpan Link Form</strong>. Tautan baru langsung menggantikan{' '}
+        <code>{'{link_form}'}</code> di seluruh pesan WA/Email, tombol <strong>Isi Form</strong>,
+        serta tersinkron ke Tim Cloud.
+      </>,
+      <>
         Tersedia 6 kelompok template: <strong>Semua Rating (Umum)</strong>,{' '}
         <strong>Rating 1–2</strong>, <strong>Rating 3</strong>,{' '}
         <strong>Pengingat Follow-up WA</strong>, <strong>Reminder Follow-up WA</strong>, serta{' '}

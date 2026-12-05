@@ -50,6 +50,7 @@ export interface DriveDatasetPayload {
     tplReminder?: string;
     tplEmail?: EmailTemplateSettings;
     theme: ThemeSettings;
+    formUrl?: string;
     respUrl: string;
     target: number;
     slaHours?: number;

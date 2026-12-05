@@ -1,13 +1,28 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Save, RotateCcw, Copy, AlertCircle, CheckCircle2, Eye, Mail, MessageSquare, BellRing } from 'lucide-react';
+import {
+  Save,
+  RotateCcw,
+  Copy,
+  AlertCircle,
+  CheckCircle2,
+  Eye,
+  Mail,
+  MessageSquare,
+  BellRing,
+  Link2,
+  ExternalLink,
+} from 'lucide-react';
 import {
   DEFAULT_EMAIL_BODY,
   DEFAULT_EMAIL_SUBJECT,
   DEFAULT_FOLLOWUP_TEMPLATE,
   DEFAULT_REMINDER_TEMPLATE,
   DEFAULT_TEMPLATE,
+  FORM_URL,
   GROUP_LABELS,
   TEMPLATE_VARS,
+  isValidFormUrl,
+  normalizeFormUrl,
 } from '../data/defaults';
 import type {
   EmailTemplateSettings,
@@ -16,7 +31,14 @@ import type {
   TicketRow,
   TicketStatus,
 } from '../types/csat';
-import { ageDays, fillTemplate, groupLabel, msgValues, nameOf } from '../utils/csatHelpers';
+import {
+  ageDays,
+  fillTemplate,
+  groupLabel,
+  msgValues,
+  nameOf,
+  openExternalLink,
+} from '../utils/csatHelpers';
 
 interface TemplateTabProps {
   rows: TicketRow[];
@@ -28,9 +50,11 @@ interface TemplateTabProps {
   tplFollowup: string;
   tplReminder: string;
   tplEmail: EmailTemplateSettings;
+  formUrl: string;
   truncateCase: boolean;
   maxCaseLen: number;
   onSaveTemplate: (group: TemplateGroup, text: string, emailSubject?: string) => void;
+  onSaveFormUrl: (nextUrl: string) => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
@@ -44,9 +68,11 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
   tplFollowup,
   tplReminder,
   tplEmail,
+  formUrl,
   truncateCase,
   maxCaseLen,
   onSaveTemplate,
+  onSaveFormUrl,
   onNotify,
 }) => {
   const [group, setGroup] = useState<TemplateGroup>('all');
@@ -61,11 +87,16 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
 
   const [draft, setDraft] = useState<string>(() => savedBodyFor('all'));
   const [subjectDraft, setSubjectDraft] = useState<string>(() => tplEmail.subject);
+  const [formUrlDraft, setFormUrlDraft] = useState<string>(() => formUrl);
   const [activeField, setActiveField] = useState<'subject' | 'body'>('body');
   const [sampleIdx, setSampleIdx] = useState<number>(0);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const subjectInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setFormUrlDraft(formUrl);
+  }, [formUrl]);
 
   useEffect(() => {
     setDraft(savedBodyFor(group));
@@ -86,13 +117,14 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
   const sampleRow = rows[sampleIdx];
 
   const sampleExtra = useMemo(() => {
-    if (!sampleRow) return { sentAt: 'sebelumnya', ageDays: 0 };
+    if (!sampleRow) return { sentAt: 'sebelumnya', ageDays: 0, formUrl };
     const k = sampleRow['Ticket No'];
     return {
       sentAt: sent[k] || '10/11 09:30',
       ageDays: ageDays(sampleRow, statuses, sent) ?? 2,
+      formUrl,
     };
-  }, [sampleRow, sent, statuses]);
+  }, [sampleRow, sent, statuses, formUrl]);
 
   const unknownVars = useMemo(() => {
     if (!rows[0]) return [];
@@ -120,6 +152,24 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
     group === 'email'
       ? draft === tplEmail.body && subjectDraft === tplEmail.subject
       : draft === savedBodyFor(group);
+
+  const isFormUrlDirty = normalizeFormUrl(formUrlDraft) !== normalizeFormUrl(formUrl);
+
+  const handleSaveFormLink = () => {
+    const raw = formUrlDraft.trim();
+    if (!raw) {
+      onSaveFormUrl(FORM_URL);
+      setFormUrlDraft(FORM_URL);
+      return;
+    }
+    if (!isValidFormUrl(raw)) {
+      onNotify('Link Google Form tidak valid (contoh: https://docs.google.com/forms/...)', 'warning');
+      return;
+    }
+    const normalized = normalizeFormUrl(raw);
+    setFormUrlDraft(normalized);
+    onSaveFormUrl(normalized);
+  };
 
   const insertVar = (k: string) => {
     const token = `{${k}}`;
@@ -226,7 +276,100 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <div className="space-y-4">
+      {/* Link Google Form Settings Card */}
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Link2 className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-[var(--text)]">
+                Link Google Form yang Dikirim ke User
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                Tautan ini otomatis menggantikan variabel{' '}
+                <code className="rounded bg-[var(--surface-subtle)] px-1 py-0.5 font-mono-num text-[11px] font-semibold text-[var(--accent)]">
+                  {'{link_form}'}
+                </code>{' '}
+                di seluruh pesan WhatsApp, Email, serta tombol <strong>Isi Form</strong>.
+              </p>
+            </div>
+          </div>
+          {normalizeFormUrl(formUrl) !== FORM_URL && (
+            <button
+              type="button"
+              onClick={() => {
+                setFormUrlDraft(FORM_URL);
+                onSaveFormUrl(FORM_URL);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Kembalikan link bawaan
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="url"
+            value={formUrlDraft}
+            onChange={(e) => setFormUrlDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleSaveFormLink();
+              }
+            }}
+            placeholder="https://docs.google.com/forms/d/e/.../viewform atau https://forms.gle/..."
+            aria-label="Link Google Form CSAT"
+            className="min-w-[260px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={handleSaveFormLink}
+            disabled={!isFormUrlDirty}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
+          >
+            <Save className="h-3.5 w-3.5" />
+            Simpan Link Form
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const targetUrl = isValidFormUrl(formUrlDraft)
+                ? normalizeFormUrl(formUrlDraft)
+                : normalizeFormUrl(formUrl);
+              openExternalLink(targetUrl);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Tes Buka Form
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+          <span
+            className={`inline-flex items-center gap-1 font-medium ${
+              isFormUrlDirty ? 'text-[var(--warning)]' : 'text-[var(--success)]'
+            }`}
+          >
+            {isFormUrlDirty ? (
+              <AlertCircle className="h-3.5 w-3.5" />
+            ) : (
+              <CheckCircle2 className="h-3.5 w-3.5" />
+            )}
+            {isFormUrlDirty
+              ? 'Perubahan link form belum disimpan.'
+              : 'Link form aktif dan dipakai di seluruh template.'}
+          </span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* Editor */}
       <div className="flex flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] pb-3">
@@ -454,6 +597,7 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
             {previewText}
           </pre>
         </div>
+      </div>
       </div>
     </div>
   );

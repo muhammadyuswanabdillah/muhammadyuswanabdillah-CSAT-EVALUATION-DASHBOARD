@@ -192,6 +192,11 @@
           "maxLength": 10000,
           "description": "Shared follow-up email body template."
         },
+        "formUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Shared Google Form URL sent to customers and embedded in dashboard."
+        },
         "respUrl": {
           "type": "string",
           "maxLength": 1000,

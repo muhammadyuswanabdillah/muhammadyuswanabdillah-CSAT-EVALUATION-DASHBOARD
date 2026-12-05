@@ -168,6 +168,26 @@ export const DEFAULT_DATA: TicketRow[] = [
 export const DEFAULT_SOURCE = 'CSAT_RATING_NOVEMBER-30112026.xls';
 export const FORM_URL =
   'https://docs.google.com/forms/d/e/1FAIpQLSf9zKoDr8Z3SnoHGF--KDrEdZg8_cL99uipSMck5TAGmdqA8g/viewform';
+
+export function normalizeFormUrl(url?: string | null): string {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return FORM_URL;
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return trimmed;
+}
+
+export function isValidFormUrl(url: string): boolean {
+  const normalized = normalizeFormUrl(url);
+  try {
+    const parsed = new URL(normalized);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname.includes('.');
+  } catch {
+    return false;
+  }
+}
+
 export const RESP_DEFAULT_URL =
   'https://docs.google.com/spreadsheets/d/1qQW3notyQHU5wVOIHISgI0ulyg9fE_hs41WXTBw0kIA/edit?gid=1843850537#gid=1843850537';
 export const LEGACY_RESP_SHEET_ID = '1K-IG8MONZP36t9UYakQQFBc2Nz8T8DjqydSgThem89g';
@@ -200,6 +220,7 @@ export const STORAGE_KEYS = {
   PHONE: 'csat_wa_phone_v1',
   NAME: 'csat_wa_name_v1',
   THEME: 'csat_wa_theme_v1',
+  FORM_URL: 'csat_wa_form_url_v1',
   RESP_URL: 'csat_wa_resp_url_v1',
   TARGET: 'csat_wa_target_v1',
   BANNER: 'csat_wa_banner_v1',
@@ -228,6 +249,7 @@ export const STORE_LABELS: Record<string, string> = {
   csat_wa_phone_v1: 'Nomor diubah',
   csat_wa_name_v1: 'Nama diubah',
   csat_wa_theme_v1: 'Tema',
+  csat_wa_form_url_v1: 'Link Google Form CSAT',
   csat_wa_resp_url_v1: 'Link respons form',
   csat_wa_target_v1: 'Target CSAT',
   csat_fu_days: 'Batas follow-up',

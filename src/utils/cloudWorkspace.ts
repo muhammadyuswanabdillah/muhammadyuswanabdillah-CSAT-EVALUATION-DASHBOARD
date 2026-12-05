@@ -25,7 +25,9 @@ import {
   DEFAULT_REMINDER_TEMPLATE,
   DEFAULT_SOURCE,
   DEFAULT_TEMPLATE,
+  FORM_URL,
   RESP_DEFAULT_URL,
+  normalizeFormUrl,
   normalizeRespSheetUrl,
 } from '../data/defaults';
 import type {
@@ -245,6 +247,7 @@ export interface CreateWorkspaceInput {
   tplReminder?: string;
   tplEmailSubject: string;
   tplEmailBody: string;
+  formUrl?: string;
   respUrl: string;
   statuses: Record<string, TicketStatus>;
   notes: Record<string, string>;
@@ -304,6 +307,7 @@ export async function createTeamWorkspace(input: CreateWorkspaceInput): Promise<
     tplReminder: clampStr(input.tplReminder || DEFAULT_REMINDER_TEMPLATE, 10000),
     tplEmailSubject: clampStr(input.tplEmailSubject || DEFAULT_EMAIL_SUBJECT, 500),
     tplEmailBody: clampStr(input.tplEmailBody || DEFAULT_EMAIL_BODY, 10000),
+    formUrl: clampStr(normalizeFormUrl(input.formUrl || FORM_URL), 1000),
     respUrl: clampStr(normalizeRespSheetUrl(input.respUrl || RESP_DEFAULT_URL), 1000),
     createdAt: serverTimestampLite(),
     updatedAt: serverTimestampLite(),
@@ -511,6 +515,7 @@ function parseWorkspaceDoc(id: string, data: Record<string, unknown>): TeamWorks
     tplReminder: String(data.tplReminder || DEFAULT_REMINDER_TEMPLATE),
     tplEmailSubject: String(data.tplEmailSubject || DEFAULT_EMAIL_SUBJECT),
     tplEmailBody: String(data.tplEmailBody || DEFAULT_EMAIL_BODY),
+    formUrl: normalizeFormUrl(typeof data.formUrl === 'string' ? data.formUrl : FORM_URL),
     respUrl: normalizeRespSheetUrl(String(data.respUrl || RESP_DEFAULT_URL)),
     updatedAt: toDateOrNull(data.updatedAt),
     updatedByUid: String(data.updatedByUid || ''),
@@ -861,6 +866,7 @@ export async function syncWorkspaceSettings(
     tplReminder: string;
     tplEmailSubject: string;
     tplEmailBody: string;
+    formUrl: string;
     respUrl: string;
   }>
 ): Promise<void> {
@@ -902,6 +908,7 @@ export async function syncWorkspaceSettings(
   if (patch.tplEmailBody !== undefined) {
     payload.tplEmailBody = clampStr(patch.tplEmailBody, 10000, '');
   }
+  if (patch.formUrl !== undefined) payload.formUrl = clampStr(normalizeFormUrl(patch.formUrl), 1000, FORM_URL);
   if (patch.respUrl !== undefined) payload.respUrl = clampStr(patch.respUrl, 1000, '');
 
   try {

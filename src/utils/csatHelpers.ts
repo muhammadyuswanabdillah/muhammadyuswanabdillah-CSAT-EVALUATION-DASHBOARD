@@ -8,6 +8,7 @@ import {
   GROUP_LABELS,
   STATUSES,
   STORAGE_KEYS,
+  normalizeFormUrl,
   normalizeRespSheetUrl,
 } from '../data/defaults';
 import type {
@@ -232,7 +233,7 @@ export function msgValues(
   names: Record<string, string>,
   truncateCase: boolean,
   maxCaseLen: number,
-  extra?: { sentAt?: string; ageDays?: number | null }
+  extra?: { sentAt?: string; ageDays?: number | null; formUrl?: string }
 ): Record<string, string> {
   return {
     salam: greeting(),
@@ -247,7 +248,7 @@ export function msgValues(
     hp: r['Client Employee Phone Number'],
     rating: r['CSAT Rating'],
     jawaban: cleanText(r['CSAT Answer'], false),
-    link_form: FORM_URL,
+    link_form: normalizeFormUrl(extra?.formUrl),
     kirim_terakhir: extra?.sentAt || 'sebelumnya',
     umur_hari: extra?.ageDays != null ? String(extra.ageDays) : '0',
   };
@@ -259,7 +260,7 @@ export function fillTemplate(
   names: Record<string, string>,
   truncateCase: boolean,
   maxCaseLen: number,
-  extra?: { sentAt?: string; ageDays?: number | null }
+  extra?: { sentAt?: string; ageDays?: number | null; formUrl?: string }
 ): string {
   const v = msgValues(r, names, truncateCase, maxCaseLen, extra);
   return tpl.replace(/\{(\w+)\}/g, (m, k) =>
@@ -274,11 +275,15 @@ export function buildMessage(
   names: Record<string, string>,
   truncateCase: boolean,
   maxCaseLen: number,
-  extra?: { sentAt?: string; ageDays?: number | null }
+  extra?: { sentAt?: string; ageDays?: number | null; formUrl?: string },
+  formUrl?: string
 ): string {
   const g = groupOf(r, tplR);
   const tpl = g === 'all' ? template : tplR[g];
-  return fillTemplate(tpl, r, names, truncateCase, maxCaseLen, extra);
+  return fillTemplate(tpl, r, names, truncateCase, maxCaseLen, {
+    ...extra,
+    ...(formUrl ? { formUrl } : {}),
+  });
 }
 
 export function buildFollowupMessage(
@@ -288,13 +293,15 @@ export function buildFollowupMessage(
   truncateCase: boolean,
   maxCaseLen: number,
   sent: Record<string, string>,
-  statuses: Record<string, TicketStatus>
+  statuses: Record<string, TicketStatus>,
+  formUrl?: string
 ): string {
   const k = r['Ticket No'];
   const tpl = tplFollowup.trim() ? tplFollowup : DEFAULT_FOLLOWUP_TEMPLATE;
   return fillTemplate(tpl, r, names, truncateCase, maxCaseLen, {
     sentAt: sent[k] || 'sebelumnya',
     ageDays: ageDays(r, statuses, sent),
+    formUrl,
   });
 }
 
@@ -305,13 +312,15 @@ export function buildReminderMessage(
   truncateCase: boolean,
   maxCaseLen: number,
   sent: Record<string, string>,
-  statuses: Record<string, TicketStatus>
+  statuses: Record<string, TicketStatus>,
+  formUrl?: string
 ): string {
   const k = r['Ticket No'];
   const tpl = tplReminder.trim() ? tplReminder : DEFAULT_REMINDER_TEMPLATE;
   return fillTemplate(tpl, r, names, truncateCase, maxCaseLen, {
     sentAt: sent[k] || 'sebelumnya',
     ageDays: ageDays(r, statuses, sent),
+    formUrl,
   });
 }
 
@@ -322,12 +331,14 @@ export function buildEmailParts(
   truncateCase: boolean,
   maxCaseLen: number,
   sent: Record<string, string>,
-  statuses: Record<string, TicketStatus>
+  statuses: Record<string, TicketStatus>,
+  formUrl?: string
 ): { subject: string; body: string } {
   const k = r['Ticket No'];
   const extra = {
     sentAt: sent[k] || 'sebelumnya',
     ageDays: ageDays(r, statuses, sent),
+    formUrl,
   };
   const subjTpl = emailTpl.subject.trim() ? emailTpl.subject : DEFAULT_EMAIL_SUBJECT;
   const bodyTpl = emailTpl.body.trim() ? emailTpl.body : DEFAULT_EMAIL_BODY;
@@ -975,15 +986,33 @@ export function openExternalLink(url: string): void {
   a.remove();
 }
 
-export function buildPrefilledFormUrl(row: TicketRow, embedded = false): string {
-  const params = new URLSearchParams();
-  if (embedded) params.set('embedded', 'true');
-  params.set('usp', 'pp_url');
-  const code = String(row['Client Code'] || '').trim();
-  const name = String(row['Client Name'] || '').trim();
-  if (code) params.set('entry.1086124494', code);
-  if (name) params.set('entry.1661214119', name);
-  return `${FORM_URL}?${params.toString()}`;
+export function buildPrefilledFormUrl(
+  row: TicketRow,
+  embedded = false,
+  customFormUrl?: string
+): string {
+  const baseUrl = normalizeFormUrl(customFormUrl);
+  const isDefaultForm = baseUrl.includes(
+    '1FAIpQLSf9zKoDr8Z3SnoHGF--KDrEdZg8_cL99uipSMck5TAGmdqA8g'
+  );
+  try {
+    const u = new URL(baseUrl);
+    if (isDefaultForm) {
+      if (embedded) u.searchParams.set('embedded', 'true');
+      u.searchParams.set('usp', 'pp_url');
+      const code = String(row['Client Code'] || '').trim();
+      const name = String(row['Client Name'] || '').trim();
+      if (code) u.searchParams.set('entry.1086124494', code);
+      if (name) u.searchParams.set('entry.1661214119', name);
+      return u.toString();
+    }
+    if (embedded && /docs\.google\.com\/forms/i.test(u.hostname + u.pathname)) {
+      u.searchParams.set('embedded', 'true');
+    }
+    return u.toString();
+  } catch {
+    return baseUrl || FORM_URL;
+  }
 }
 
 export interface DailyDigestParams {
@@ -1153,6 +1182,7 @@ export function getBackupKeys(): string[] {
     STORAGE_KEYS.THEME,
     STORAGE_KEYS.BANNER,
     STORAGE_KEYS.GITHUB_BANNERS,
+    STORAGE_KEYS.FORM_URL,
     STORAGE_KEYS.RESP_URL,
     STORAGE_KEYS.TARGET,
     STORAGE_KEYS.SLA_HOURS,
@@ -1214,6 +1244,9 @@ export function applyBackup(text: string): void {
         if (typeof em.body === 'string') items[STORAGE_KEYS.TPL_EMAIL_BODY] = em.body;
       }
       if (w.theme) items[STORAGE_KEYS.THEME] = JSON.stringify(w.theme);
+      if (typeof w.formUrl === 'string' && w.formUrl.trim()) {
+        items[STORAGE_KEYS.FORM_URL] = normalizeFormUrl(w.formUrl);
+      }
       if (typeof w.respUrl === 'string') {
         items[STORAGE_KEYS.RESP_URL] = normalizeRespSheetUrl(w.respUrl);
       }
@@ -1238,6 +1271,7 @@ export function applyBackup(text: string): void {
     STORAGE_KEYS.TPL_REMINDER,
     STORAGE_KEYS.TPL_EMAIL_SUBJ,
     STORAGE_KEYS.TPL_EMAIL_BODY,
+    STORAGE_KEYS.FORM_URL,
     STORAGE_KEYS.RESP_URL,
     STORAGE_KEYS.TARGET,
     STORAGE_KEYS.SLA_HOURS,
