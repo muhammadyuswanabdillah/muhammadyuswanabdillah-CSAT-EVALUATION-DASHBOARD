@@ -108,7 +108,10 @@ export type TicketActivityType =
   | 'status_changed'
   | 'note_updated'
   | 'bulk_status'
-  | 'bulk_note';
+  | 'bulk_note'
+  | 'assigned'
+  | 'escalated'
+  | 'optout_changed';
 
 export interface TicketActivityEntry {
   id: string;
@@ -116,6 +119,40 @@ export interface TicketActivityEntry {
   type: TicketActivityType;
   detail: string;
   actorName?: string;
+}
+
+export interface ClientContactOverride {
+  name?: string;
+  phone?: string;
+  clientName?: string;
+  updatedAt?: string;
+}
+
+export type EscalationLevel = 'L2 DMS' | 'Supervisor';
+
+export interface TicketEscalation {
+  level: EscalationLevel;
+  reason: string;
+  l2Ticket?: string;
+  escalatedAt: string;
+  escalatedBy?: string;
+  resolved?: boolean;
+  resolvedAt?: string;
+}
+
+export interface TicketOptOut {
+  reason: string;
+  markedAt: string;
+  markedBy?: string;
+}
+
+export interface UploadMergeAnalysis {
+  fileName: string;
+  incomingRows: TicketRow[];
+  newRows: TicketRow[];
+  matchedCount: number;
+  existingOnlyCount: number;
+  duplicateIncomingCount: number;
 }
 
 export type BulkNoteMode = 'append' | 'replace';

@@ -21,13 +21,86 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    id: '2026-12-07-v29',
+    date: '07 Desember 2026',
+    isoDate: '2026-12-07',
+    version: 'v2.9',
+    summary:
+      'Penambahan Master Kontak per Kode Distributor, klaim & penugasan PIC dengan preset Tiket Saya, eskalasi kasus kritis ke L2/Supervisor, upload Excel mode gabung (Incremental Merge), penanda Opt-Out / Jangan Hubungi Lagi, serta export Audit Trail Log Aktivitas Tim.',
+    isLatest: true,
+    items: [
+      {
+        id: 'upd-master-dt-contacts',
+        category: 'Fitur Baru',
+        area: 'Nama & Nomor',
+        title: 'Master Kontak per Kode Distributor',
+        description:
+          'Menyimpan perbaikan nama dan nomor penerima berdasarkan Kode Distributor agar otomatis berlaku di seluruh tiket distributor terkait dan tetap bertahan saat unggah file Excel baru.',
+        details: [
+          'Tersedia opsi centang Simpan ke Master DT baik saat edit kontak satuan maupun saat Import Koreksi Excel/CSV.',
+          'Dilengkapi panel kelola Master Kontak per Kode Distributor di menu Nama & Nomor untuk memantau, menghapus per kode, atau mereset seluruh master.',
+          'Sheet export kontak kini menambahkan kolom Sumber Nomor (Per Tiket, Master DT, atau Data Asli) agar jejak perubahan mudah diaudit.',
+        ],
+      },
+      {
+        id: 'upd-pic-claim-assignment',
+        category: 'Fitur Baru',
+        area: 'Tiket & Tim',
+        title: 'Klaim & Penugasan PIC serta Filter Tiket Saya',
+        description:
+          'Memungkinkan anggota tim mengklaim tiket yang sedang ditangani atau menugaskannya ke rekan tim lain agar tidak terjadi dobel tindak lanjut.',
+        details: [
+          'Tersedia pengatur identitas PIC Aktif langsung di toolbar tabel tiket (otomatis memakai nama akun Tim Cloud atau nama lokal yang dapat disunting).',
+          'Setiap baris tiket memiliki tombol cepat Ambil / Lepas serta pemilih PIC, ditambah kontrol Tugaskan PIC pada toolbar Aksi Massal.',
+          'Menambahkan preset filter cepat Tiket Saya dan Belum Diklaim beserta pencatatan perubahan PIC ke Riwayat Aktivitas tiket.',
+        ],
+      },
+      {
+        id: 'upd-escalation-l2',
+        category: 'Fitur Baru',
+        area: 'Tiket & Eskalasi',
+        title: 'Eskalasi Kasus Kritis ke L2 / Supervisor',
+        description:
+          'Menambahkan alur eskalasi kasus bermasalah (seperti keluhan berulang atau permintaan ganti agent) dengan penyusunan ringkasan kronologi otomatis siap kirim ke L2 DMS atau Supervisor.',
+        details: [
+          'Tombol Eskalasi L2 di setiap baris tiket membuka modal penyusunan kronologi otomatis berisi data tiket, rating, riwayat telepon/WA, dan jawaban form terakhir.',
+          'Mendukung kirim ringkasan langsung via WhatsApp, Email, atau salin teks, menandai status L2 Selesai, serta menyaring kasus lewat preset Dieskalasi L2.',
+        ],
+      },
+      {
+        id: 'upd-upload-incremental-merge',
+        category: 'Fitur Baru',
+        area: 'Upload & Kelola Data',
+        title: 'Upload Excel Mode Gabung (Incremental Merge)',
+        description:
+          'Saat mengunggah file Excel/CSV baru ketika dataset aktif sudah berjalan, dashboard menampilkan dialog perbandingan tiket baru, tiket duplikat/lama, dan tiket yang sudah tidak ada di file baru.',
+        details: [
+          'Mode Gabungkan mempertahankan seluruh status, catatan, riwayat aktivitas, jadwal follow-up, penugasan PIC, eskalasi, opt-out, dan Master DT yang sudah dikerjakan.',
+          'Menyediakan opsi perbarui detail kolom tiket lama yang terbit ulang dan menempatkan tiket baru di posisi paling atas tabel, atau tetap memilih Ganti Semua bila ingin memulai dataset bersih.',
+        ],
+      },
+      {
+        id: 'upd-optout-and-audit-export',
+        category: 'Fitur Baru',
+        area: 'Tiket & Export Laporan',
+        title: 'Penanda Opt-Out (Jangan Hubungi Lagi) & Export Audit Log Tim',
+        description:
+          'Melindungi distributor yang menolak dihubungi kembali sekaligus menyediakan laporan audit lengkap seluruh aktivitas operasional tim dalam format Excel.',
+        details: [
+          'Penanda Opt-Out (satuan maupun massal) langsung menonaktifkan tombol Call, WA, Reminder WA, Email, serta mengecualikan tiket dari antrean Kirim berurutan, hitungan perlu follow-up, SLA, dan daftar urgent Rekap Harian WA.',
+          'Preset Opt-Out tersedia untuk meninjau daftar tiket yang dikecualikan atau membatalkan status opt-out bila diperlukan.',
+          'Export Excel kini menyertakan sheet ke-3 Log Aktivitas Tim serta kolom PIC Penanggung Jawab, Eskalasi L2, dan Opt-Out; tersedia juga tombol Export Audit Log terpisah di tabel tiket dan menu Data.',
+        ],
+      },
+    ],
+  },
+  {
     id: '2026-12-05-v28',
     date: '05 Desember 2026',
     isoDate: '2026-12-05',
     version: 'v2.8',
     summary:
       'Penambahan perhitungan SLA khusus jam kerja L1 (Senin–Sabtu 08:00–20:00 WIB), jadwal pengingat follow-up/telepon ulang, Scorecard & Fokus Tugas per Agent L1, Snapshot perbandingan bulanan, serta Import/Export massal koreksi kontak.',
-    isLatest: true,
     items: [
       {
         id: 'upd-sla-working-hours',

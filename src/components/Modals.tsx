@@ -26,18 +26,27 @@ import {
   Share2,
   ClipboardList,
   Calendar,
+  UserCheck,
+  ShieldAlert,
+  Ban,
+  GitMerge,
+  Replace,
 } from 'lucide-react';
 import { STATUSES, STORE_LABELS } from '../data/defaults';
 import type {
+  ClientContactOverride,
   ConfirmState,
   DateRange,
+  EscalationLevel,
   FormResponse,
   RespColMap,
   TicketActivityEntry,
   TicketActivityType,
+  TicketEscalation,
   TicketRow,
   TicketStatus,
   ToastMessage,
+  UploadMergeAnalysis,
 } from '../types/csat';
 import {
   buildPrefilledFormUrl,
@@ -619,6 +628,7 @@ interface TicketHistoryModalProps {
   names: Record<string, string>;
   slaHoursThreshold: number;
   slaWorkingHoursOnly?: boolean;
+  clientContacts?: Record<string, ClientContactOverride>;
   onClose: () => void;
 }
 
@@ -675,6 +685,21 @@ const ACTIVITY_META: Record<
     badgeClass: 'bg-[var(--surface-subtle)] text-[var(--text)]',
     Icon: Layers,
   },
+  assigned: {
+    label: 'Penugasan PIC',
+    badgeClass: 'bg-[var(--accent-soft)] text-[var(--accent)]',
+    Icon: UserCheck,
+  },
+  escalated: {
+    label: 'Eskalasi L2/Spv',
+    badgeClass: 'bg-[var(--danger-soft)] text-[var(--danger)]',
+    Icon: ShieldAlert,
+  },
+  optout_changed: {
+    label: 'Status Opt-Out',
+    badgeClass: 'bg-[var(--warning-soft)] text-[var(--warning)]',
+    Icon: Ban,
+  },
 };
 
 export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
@@ -687,6 +712,7 @@ export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
   names,
   slaHoursThreshold,
   slaWorkingHoursOnly = true,
+  clientContacts,
   onClose,
 }) => {
   if (!row) return null;
@@ -694,7 +720,7 @@ export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
   const st = statusOf(row, statuses, sent);
   const sla = getTicketSlaInfo(row, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly);
   const n = ratingOf(row);
-  const reqName = nameOf(row, names);
+  const reqName = nameOf(row, names, clientContacts);
   const curNote = notes[k] || '';
 
   return (
@@ -1577,6 +1603,7 @@ interface RepeatCaseModalProps {
   respMap: RespColMap;
   slaHoursThreshold: number;
   slaWorkingHoursOnly?: boolean;
+  clientContacts?: Record<string, ClientContactOverride>;
   onFilterClient: (clientCode: string) => void;
   onOpenHistory: (row: TicketRow) => void;
   onOpenRespDetail: (item: FormResponse) => void;
@@ -1593,6 +1620,7 @@ export const RepeatCaseModal: React.FC<RepeatCaseModalProps> = ({
   respMap,
   slaHoursThreshold,
   slaWorkingHoursOnly = true,
+  clientContacts,
   onFilterClient,
   onOpenHistory,
   onOpenRespDetail,
@@ -1762,7 +1790,7 @@ export const RepeatCaseModal: React.FC<RepeatCaseModalProps> = ({
                 </div>
 
                 <div className="text-[11px] text-[var(--muted)]">
-                  Requestor: <strong className="text-[var(--text)]">{nameOf(t, names)}</strong> ·
+                  Requestor: <strong className="text-[var(--text)]">{nameOf(t, names, clientContacts)}</strong> ·
                   Agent L1: <strong className="text-[var(--text)]">{t['Resolver'] || '–'}</strong>
                 </div>
 
@@ -1924,6 +1952,477 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
             >
               <Send className="h-3.5 w-3.5" />
               Kirim ke WhatsApp
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ===== 13. Escalation to L2 / Supervisor Modal ===== */
+interface EscalationModalProps {
+  row: TicketRow | null;
+  existing: TicketEscalation | null;
+  note: string;
+  reqName: string;
+  reqPhone: string;
+  onSave: (payload: {
+    level: EscalationLevel;
+    reason: string;
+    l2Ticket: string;
+    resolved: boolean;
+  }) => void;
+  onRemove?: () => void;
+  onNotify: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
+  onClose: () => void;
+}
+
+export const EscalationModal: React.FC<EscalationModalProps> = ({
+  row,
+  existing,
+  note,
+  reqName,
+  reqPhone,
+  onSave,
+  onRemove,
+  onNotify,
+  onClose,
+}) => {
+  const [level, setLevel] = useState<EscalationLevel>('L2 DMS');
+  const [l2Ticket, setL2Ticket] = useState('');
+  const [reason, setReason] = useState('');
+  const [resolved, setResolved] = useState(false);
+
+  useEffect(() => {
+    if (!row) return;
+    if (existing) {
+      setLevel(existing.level);
+      setL2Ticket(existing.l2Ticket || '');
+      setReason(existing.reason || '');
+      setResolved(Boolean(existing.resolved));
+    } else {
+      setLevel('L2 DMS');
+      const rawL2 = String(row['L2 Ticket'] || '').trim();
+      setL2Ticket(rawL2 && rawL2 !== '-' ? rawL2 : '');
+      const seedParts = [
+        row['CSAT Answer'] ? `Keluhan CSAT: "${row['CSAT Answer']}"` : '',
+        note.trim() ? `Catatan L1: ${note.trim()}` : '',
+        !row['CSAT Answer'] && !note.trim() && row['Description']
+          ? `Detail case: ${String(row['Description']).slice(0, 200)}`
+          : '',
+      ].filter(Boolean);
+      setReason(seedParts.join('\n'));
+      setResolved(false);
+    }
+  }, [row, existing, note]);
+
+  useEffect(() => {
+    if (!row) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [row, onClose]);
+
+  if (!row) return null;
+
+  const k = row['Ticket No'];
+  const n = ratingOf(row);
+  const briefText = [
+    `*ESKALASI KASUS CSAT (${level.toUpperCase()})*`,
+    `Ticket No: ${k}`,
+    `Tanggal Tiket: ${row['Date'] || '–'}`,
+    `Distributor: ${row['Client Code'] || '–'} – ${row['Client Name'] || '–'}`,
+    `Requestor: ${reqName}${reqPhone ? ` (+${reqPhone})` : ''}`,
+    `Agent L1: ${row['Resolver'] || '–'}`,
+    `Rating CSAT: ${n !== null ? `${n}★` : '–'}`,
+    ...(l2Ticket.trim() ? [`Referensi Tiket L2: ${l2Ticket.trim()}`] : []),
+    '',
+    '*Kronologi & Alasan Eskalasi:*',
+    reason.trim() || '(Belum diisi)',
+  ].join('\n');
+
+  const handleCopyBrief = async () => {
+    try {
+      await navigator.clipboard.writeText(briefText);
+      onNotify('Kronologi eskalasi disalin — siap kirim ke L2 / Supervisor', 'success');
+    } catch {
+      onNotify('Gagal menyalin otomatis, silakan salin manual', 'warning');
+    }
+  };
+
+  const handleSaveSubmit = (markResolved?: boolean) => {
+    if (!reason.trim()) {
+      onNotify('Isi alasan atau kronologi eskalasi terlebih dahulu', 'warning');
+      return;
+    }
+    onSave({
+      level,
+      reason: reason.trim(),
+      l2Ticket: l2Ticket.trim(),
+      resolved: markResolved !== undefined ? markResolved : resolved,
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Eskalasi Kasus ke L2 atau Supervisor"
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--danger-soft)] text-[var(--danger)]">
+              <ShieldAlert className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[var(--text)]">
+                Eskalasi Kasus Kritis · <span className="font-mono-num">{k}</span>
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                {row['Client Code']} – {row['Client Name']} · Requestor: {reqName}
+                {n !== null ? ` · Rating ${n}★` : ''}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup modal eskalasi"
+            className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block space-y-1 text-xs">
+              <span className="font-semibold text-[var(--text)]">Tujuan Eskalasi</span>
+              <div className="grid grid-cols-2 gap-2">
+                {(['L2 DMS', 'Supervisor'] as EscalationLevel[]).map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => setLevel(opt)}
+                    className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                      level === opt
+                        ? 'border-[var(--danger)] bg-[var(--danger-soft)] text-[var(--danger)]'
+                        : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)] hover:border-[var(--danger)]/50'
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                ))}
+              </div>
+            </label>
+
+            <label className="block space-y-1 text-xs">
+              <span className="font-semibold text-[var(--text)]">
+                Nomor Tiket L2 / Referensi (Opsional)
+              </span>
+              <input
+                type="text"
+                value={l2Ticket}
+                onChange={(e) => setL2Ticket(e.target.value)}
+                placeholder="Mis. L2-2026-0891 / INC-..."
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
+              />
+            </label>
+          </div>
+
+          <label className="block space-y-1.5 text-xs">
+            <span className="font-semibold text-[var(--text)]">
+              Kronologi &amp; Alasan Eskalasi
+            </span>
+            <textarea
+              rows={4}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Tuliskan inti keluhan distributor, kendala sistem, atau tindakan lanjutan yang dibutuhkan dari tim L2 / Supervisor…"
+              className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-xs leading-relaxed text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
+            />
+          </label>
+
+          {existing && (
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--text)]">
+              <input
+                type="checkbox"
+                checked={resolved}
+                onChange={(e) => setResolved(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-[var(--border)]"
+              />
+              <span>Tandai eskalasi ini sudah selesai ditangani L2 / Supervisor</span>
+            </label>
+          )}
+
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[var(--text)]">
+                Format Brief Siap Kirim (WA / Email)
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleCopyBrief}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  <Copy className="h-3 w-3" />
+                  Salin Brief
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openExternalLink(`https://wa.me/?text=${encodeURIComponent(briefText)}`)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--success)]/45 bg-[var(--success-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--success)] hover:opacity-90"
+                >
+                  <Send className="h-3 w-3" />
+                  Kirim WA
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const subject = `[Eskalasi ${level}] ${k} - ${row['Client Code']} ${row['Client Name']}`;
+                    window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(briefText)}`;
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  <Mail className="h-3 w-3" />
+                  Email
+                </button>
+              </div>
+            </div>
+            <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3 font-mono-num text-[11px] leading-relaxed text-[var(--text)]">
+              {briefText}
+            </pre>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            {existing && onRemove && (
+              <button
+                type="button"
+                onClick={onRemove}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--danger)]/40 bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Hapus Status Eskalasi
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+            >
+              Batal
+            </button>
+            {existing && !existing.resolved && (
+              <button
+                type="button"
+                onClick={() => handleSaveSubmit(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--success)]/50 bg-[var(--success-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--success)] hover:opacity-90"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Tandai Selesai Eskalasi
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => handleSaveSubmit()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--danger)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {existing ? 'Perbarui Eskalasi' : 'Simpan Eskalasi'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ===== 14. Incremental Upload Merge Modal ===== */
+interface UploadMergeModalProps {
+  analysis: UploadMergeAnalysis | null;
+  currentCount: number;
+  onConfirmMerge: (opts: { updateExisting: boolean; prependNew: boolean }) => void;
+  onConfirmReplace: () => void;
+  onClose: () => void;
+}
+
+export const UploadMergeModal: React.FC<UploadMergeModalProps> = ({
+  analysis,
+  currentCount,
+  onConfirmMerge,
+  onConfirmReplace,
+  onClose,
+}) => {
+  const [updateExisting, setUpdateExisting] = useState(true);
+  const [prependNew, setPrependNew] = useState(true);
+
+  useEffect(() => {
+    if (!analysis) return;
+    setUpdateExisting(true);
+    setPrependNew(true);
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [analysis, onClose]);
+
+  if (!analysis) return null;
+
+  const mergedTotal = currentCount + analysis.newRows.length;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Pilih Mode Upload Dataset Excel"
+        className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <GitMerge className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[var(--text)]">
+                Mode Upload File Excel / CSV
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                File: <strong className="text-[var(--text)]">{analysis.fileName}</strong> (
+                <span className="font-mono-num">{analysis.incomingRows.length}</span> baris)
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup modal mode upload"
+            className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4 overflow-y-auto p-5">
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="rounded-xl border border-[var(--success)]/40 bg-[var(--success-soft)] px-3 py-2.5">
+              <div className="text-[11px] font-medium text-[var(--success)]">Tiket Baru</div>
+              <div className="mt-0.5 font-mono-num text-xl font-bold text-[var(--success)]">
+                +{analysis.newRows.length}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5">
+              <div className="text-[11px] font-medium text-[var(--muted)]">Sama (Cocok)</div>
+              <div className="mt-0.5 font-mono-num text-xl font-bold text-[var(--text)]">
+                {analysis.matchedCount}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5">
+              <div className="text-[11px] font-medium text-[var(--muted)]">Data Lama Saja</div>
+              <div className="mt-0.5 font-mono-num text-xl font-bold text-[var(--muted)]">
+                {analysis.existingOnlyCount}
+              </div>
+            </div>
+          </div>
+
+          {analysis.newRows.length > 0 && (
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-xs">
+              <div className="font-semibold text-[var(--text)]">
+                Contoh Tiket Baru yang Akan Ditambahkan:
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5 font-mono-num text-[11px] text-[var(--accent)]">
+                {analysis.newRows.slice(0, 6).map((r) => (
+                  <span
+                    key={r['Ticket No']}
+                    className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5"
+                  >
+                    {r['Ticket No']}
+                  </span>
+                ))}
+                {analysis.newRows.length > 6 && (
+                  <span className="px-1 py-0.5 text-[var(--muted)]">
+                    +{analysis.newRows.length - 6} lainnya
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-xs">
+            <div className="font-semibold text-[var(--text)]">Opsi Mode Gabung:</div>
+            <label className="flex cursor-pointer items-start gap-2 text-[var(--text)]">
+              <input
+                type="checkbox"
+                checked={updateExisting}
+                onChange={(e) => setUpdateExisting(e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 rounded border-[var(--border)]"
+              />
+              <span>
+                Perbarui kolom detail (rating, jawaban CSAT, status DMS) untuk{' '}
+                <strong className="font-mono-num">{analysis.matchedCount}</strong> tiket yang sama
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-2 text-[var(--text)]">
+              <input
+                type="checkbox"
+                checked={prependNew}
+                onChange={(e) => setPrependNew(e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 rounded border-[var(--border)]"
+              />
+              <span>Taruh tiket baru di urutan paling atas agar langsung terlihat</span>
+            </label>
+            <p className="pt-1 text-[11px] text-[var(--muted)]">
+              Status WA, catatan, jadwal follow-up, PIC, eskalasi, opt-out, riwayat aktivitas, dan
+              Master Kontak Distributor tetap dipertahankan penuh pada kedua mode.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            Batal
+          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onConfirmReplace}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text)] hover:border-[var(--warning)] hover:text-[var(--warning)]"
+            >
+              <Replace className="h-3.5 w-3.5" />
+              Ganti Semua ({analysis.incomingRows.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => onConfirmMerge({ updateExisting, prependNew })}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            >
+              <GitMerge className="h-3.5 w-3.5" />
+              Gabungkan ({mergedTotal} tiket)
             </button>
           </div>
         </div>

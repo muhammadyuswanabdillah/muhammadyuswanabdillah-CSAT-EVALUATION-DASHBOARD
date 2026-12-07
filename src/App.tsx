@@ -32,6 +32,7 @@ import {
   BellRing,
   Users,
   History,
+  FileSpreadsheet,
 } from 'lucide-react';
 import {
   ACCENT_OPTIONS,
@@ -54,8 +55,10 @@ import {
 import type {
   AccentKey,
   BulkNoteMode,
+  ClientContactOverride,
   ConfirmState,
   EmailTemplateSettings,
+  EscalationLevel,
   FormResponse,
   LayoutMode,
   PeriodPreset,
@@ -69,22 +72,27 @@ import type {
   ThemeSettings,
   TicketActivityEntry,
   TicketActivityType,
+  TicketEscalation,
+  TicketOptOut,
   TicketRow,
   TicketStatus,
   ToastMessage,
   TeamWorkspaceMeta,
+  UploadMergeAnalysis,
   UserWorkspaceBookmark,
   WorkspaceMemberPresence,
   WorkspaceRole,
 } from './types/csat';
 import {
   applyBackup,
+  buildAuditTrailRows,
   buildDailyDigestText,
   buildEmailParts,
   buildFollowupMessage,
   buildMessage,
   buildReminderMessage,
   canEmail,
+  computeUploadMergeDiff,
   describeActiveTicketFilters,
   detectCols,
   detectDateOrder,
@@ -96,9 +104,11 @@ import {
   gVal,
   gvizJsonp,
   makeBackup,
+  mergeTicketDatasets,
   nameOf,
   needFu,
   niceName,
+  normalizeClientCodeKey,
   normPhone,
   openExternalLink,
   parseCSV,
@@ -126,6 +136,7 @@ import {
   CallResultModal,
   ConfirmDialog,
   DailyDigestModal,
+  EscalationModal,
   FormEmbedModal,
   FormResponseNotificationModal,
   PresentationModal,
@@ -135,6 +146,7 @@ import {
   StorageModal,
   TicketHistoryModal,
   ToastBar,
+  UploadMergeModal,
 } from './components/Modals';
 import { GoogleDriveModal } from './components/GoogleDriveModal';
 import { TeamCollabModal } from './components/TeamCollabModal';
@@ -290,6 +302,25 @@ export default function App() {
   );
   const [names, setNames] = useState<Record<string, string>>(() =>
     readJSON<Record<string, string>>(STORAGE_KEYS.NAME)
+  );
+  const [clientContacts, setClientContacts] = useState<Record<string, ClientContactOverride>>(() =>
+    readJSON<Record<string, ClientContactOverride>>(STORAGE_KEYS.CLIENT_CONTACTS)
+  );
+  const [assignees, setAssignees] = useState<Record<string, string>>(() =>
+    readJSON<Record<string, string>>(STORAGE_KEYS.ASSIGNEE)
+  );
+  const [localPicName, setLocalPicName] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.PIC_NAME) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [escalations, setEscalations] = useState<Record<string, TicketEscalation>>(() =>
+    readJSON<Record<string, TicketEscalation>>(STORAGE_KEYS.ESCALATIONS)
+  );
+  const [optOuts, setOptOuts] = useState<Record<string, TicketOptOut>>(() =>
+    readJSON<Record<string, TicketOptOut>>(STORAGE_KEYS.OPTOUTS)
   );
   const [history, setHistory] = useState<Record<string, TicketActivityEntry[]>>(() =>
     readJSON<Record<string, TicketActivityEntry[]>>(STORAGE_KEYS.HISTORY)
@@ -469,50 +500,6 @@ export default function App() {
     return () => clearTimeout(t);
   }, [ticketSearch]);
 
-  const filteredTicketItems = useMemo(
-    () =>
-      filterAndSortTickets({
-        rows,
-        search: debouncedTicketSearch,
-        selectedRatings: ticketRatings,
-        selectedStatuses: ticketStatuses,
-        selectedAgents: ticketAgents,
-        dateFrom: ticketDateFrom,
-        dateTo: ticketDateTo,
-        sortKey: ticketSortKey,
-        sortDir: ticketSortDir,
-        names,
-        phones,
-        notes,
-        statuses,
-        sent,
-        fuDaysThreshold,
-        slaHoursThreshold,
-        followUpDue,
-        slaWorkingHoursOnly,
-      }),
-    [
-      rows,
-      debouncedTicketSearch,
-      ticketRatings,
-      ticketStatuses,
-      ticketAgents,
-      ticketDateFrom,
-      ticketDateTo,
-      ticketSortKey,
-      ticketSortDir,
-      names,
-      phones,
-      notes,
-      statuses,
-      sent,
-      fuDaysThreshold,
-      slaHoursThreshold,
-      followUpDue,
-      slaWorkingHoursOnly,
-    ]
-  );
-
   const activeTicketFilterLabels = useMemo(
     () =>
       describeActiveTicketFilters(
@@ -632,6 +619,8 @@ export default function App() {
     tickets: TicketRow[];
   } | null>(null);
   const [dailyDigestOpen, setDailyDigestOpen] = useState(false);
+  const [escalationRow, setEscalationRow] = useState<TicketRow | null>(null);
+  const [pendingUploadMerge, setPendingUploadMerge] = useState<UploadMergeAnalysis | null>(null);
   const [storageOpen, setStorageOpen] = useState(false);
   const [presentOpen, setPresentOpen] = useState(false);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
@@ -675,6 +664,71 @@ export default function App() {
     tab: 'tickets',
     at: 0,
   });
+
+  const currentActorName = useMemo(() => {
+    if (cloudUser) return sanitizeDisplayName(cloudUser);
+    if (googleUser) return googleUser.displayName || googleUser.email?.split('@')[0] || 'Saya';
+    return localPicName.trim() || 'Saya';
+  }, [cloudUser, googleUser, localPicName]);
+
+  const teamMemberNames = useMemo(
+    () => workspaceMembers.map((m) => m.displayName).filter(Boolean),
+    [workspaceMembers]
+  );
+
+  const filteredTicketItems = useMemo(
+    () =>
+      filterAndSortTickets({
+        rows,
+        search: debouncedTicketSearch,
+        selectedRatings: ticketRatings,
+        selectedStatuses: ticketStatuses,
+        selectedAgents: ticketAgents,
+        dateFrom: ticketDateFrom,
+        dateTo: ticketDateTo,
+        sortKey: ticketSortKey,
+        sortDir: ticketSortDir,
+        names,
+        phones,
+        notes,
+        statuses,
+        sent,
+        fuDaysThreshold,
+        slaHoursThreshold,
+        followUpDue,
+        slaWorkingHoursOnly,
+        clientContacts,
+        assignees,
+        currentActorName,
+        escalations,
+        optOuts,
+      }),
+    [
+      rows,
+      debouncedTicketSearch,
+      ticketRatings,
+      ticketStatuses,
+      ticketAgents,
+      ticketDateFrom,
+      ticketDateTo,
+      ticketSortKey,
+      ticketSortDir,
+      names,
+      phones,
+      notes,
+      statuses,
+      sent,
+      fuDaysThreshold,
+      slaHoursThreshold,
+      followUpDue,
+      slaWorkingHoursOnly,
+      clientContacts,
+      assignees,
+      currentActorName,
+      escalations,
+      optOuts,
+    ]
+  );
 
   // Real-time WIB clock
   const [clockText, setClockText] = useState('');
@@ -1711,6 +1765,10 @@ export default function App() {
               via,
               phones,
               names,
+              clientContacts,
+              assignees,
+              escalations,
+              optOuts,
               template,
               tplR,
               tplFollowup,
@@ -1738,6 +1796,10 @@ export default function App() {
       via,
       phones,
       names,
+      clientContacts,
+      assignees,
+      escalations,
+      optOuts,
       template,
       tplR,
       tplFollowup,
@@ -1766,6 +1828,10 @@ export default function App() {
         via,
         phones,
         names,
+        clientContacts,
+        assignees,
+        escalations,
+        optOuts,
         template,
         tplR,
         tplFollowup,
@@ -1789,6 +1855,10 @@ export default function App() {
       via,
       phones,
       names,
+      clientContacts,
+      assignees,
+      escalations,
+      optOuts,
       template,
       tplR,
       tplFollowup,
@@ -1988,6 +2058,18 @@ export default function App() {
             setVia(w.via || {});
             setPhones(w.phones || {});
             setNames(w.names || {});
+            if (w.clientContacts && typeof w.clientContacts === 'object') {
+              setClientContacts(w.clientContacts);
+            }
+            if (w.assignees && typeof w.assignees === 'object') {
+              setAssignees(w.assignees);
+            }
+            if (w.escalations && typeof w.escalations === 'object') {
+              setEscalations(w.escalations);
+            }
+            if (w.optOuts && typeof w.optOuts === 'object') {
+              setOptOuts(w.optOuts);
+            }
             if (w.template) setTemplate(w.template);
             if (w.tplR) setTplR(w.tplR);
             if (typeof w.tplFollowup === 'string' && w.tplFollowup.trim()) {
@@ -2030,6 +2112,18 @@ export default function App() {
             writeJSON(STORAGE_KEYS.VIA, w.via || {});
             writeJSON(STORAGE_KEYS.PHONE, w.phones || {});
             writeJSON(STORAGE_KEYS.NAME, w.names || {});
+            if (w.clientContacts && typeof w.clientContacts === 'object') {
+              writeJSON(STORAGE_KEYS.CLIENT_CONTACTS, w.clientContacts);
+            }
+            if (w.assignees && typeof w.assignees === 'object') {
+              writeJSON(STORAGE_KEYS.ASSIGNEE, w.assignees);
+            }
+            if (w.escalations && typeof w.escalations === 'object') {
+              writeJSON(STORAGE_KEYS.ESCALATIONS, w.escalations);
+            }
+            if (w.optOuts && typeof w.optOuts === 'object') {
+              writeJSON(STORAGE_KEYS.OPTOUTS, w.optOuts);
+            }
             if (w.followUpDue && typeof w.followUpDue === 'object') {
               writeJSON(STORAGE_KEYS.FU_SCHEDULE, w.followUpDue);
             }
@@ -2279,9 +2373,9 @@ export default function App() {
       at,
       type,
       detail,
-      ...(cloudUser ? { actorName: sanitizeDisplayName(cloudUser) } : {}),
+      ...(currentActorName ? { actorName: currentActorName } : {}),
     }),
-    [cloudUser]
+    [currentActorName]
   );
 
   const buildTicketSyncPayload = useCallback(
@@ -2555,23 +2649,62 @@ export default function App() {
     return true;
   };
 
-  const handleSavePhoneAndName = (row: TicketRow, rawName: string, rawPhone: string): boolean => {
-    if (!handleSetPhone(row, rawPhone, false)) return false;
-    const key = row['Ticket No'];
+  const handleSavePhoneAndName = (
+    row: TicketRow,
+    rawName: string,
+    rawPhone: string,
+    saveToMaster = false
+  ): boolean => {
     const d = normPhone(rawPhone);
-    const phoneOverride =
-      !d || d === normPhone(row['Client Employee Phone Number']) ? '' : d;
+    if (String(rawPhone).trim() && !validPhone(d)) {
+      notify('Nomor tidak valid (contoh: 081234567890)', 'warning');
+      return false;
+    }
+    const key = row['Ticket No'];
     const clean = String(rawName).replace(/\s+/g, ' ').trim();
+    const codeKey = normalizeClientCodeKey(row['Client Code']);
+    const canMaster = Boolean(saveToMaster && codeKey && codeKey !== '15000432');
+
+    const nextPhones = { ...phones };
     const nextNames = { ...names };
+    let phoneOverride = '';
     let nameOverride = '';
-    if (!clean || clean === niceName(row['Request For Name'])) {
+
+    if (canMaster) {
+      const nextMaster = { ...clientContacts };
+      if (!clean && !d) {
+        delete nextMaster[codeKey];
+      } else {
+        nextMaster[codeKey] = {
+          ...(clean ? { name: clean } : {}),
+          ...(d ? { phone: d } : {}),
+          clientName: row['Client Name'] || nextMaster[codeKey]?.clientName || '',
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      setClientContacts(nextMaster);
+      writeJSON(STORAGE_KEYS.CLIENT_CONTACTS, nextMaster);
+      // Remove per-ticket overrides so ticket & future uploads inherit from Master DT cleanly
+      delete nextPhones[key];
       delete nextNames[key];
     } else {
-      nextNames[key] = clean;
-      nameOverride = clean;
+      if (!d || d === normPhone(row['Client Employee Phone Number'])) {
+        delete nextPhones[key];
+      } else {
+        nextPhones[key] = d;
+        phoneOverride = d;
+      }
+      if (!clean || clean === niceName(row['Request For Name'])) {
+        delete nextNames[key];
+      } else {
+        nextNames[key] = clean;
+        nameOverride = clean;
+      }
     }
+
+    setPhones(nextPhones);
     setNames(nextNames);
-    if (!writeJSON(STORAGE_KEYS.NAME, nextNames)) {
+    if (!writeJSON(STORAGE_KEYS.PHONE, nextPhones) || !writeJSON(STORAGE_KEYS.NAME, nextNames)) {
       notify('Browser tidak bisa menyimpan; berlaku sampai halaman ditutup', 'warning');
     }
     pushTicketsToCloud([
@@ -2580,8 +2713,42 @@ export default function App() {
         nameOverride,
       }),
     ]);
-    notify('Perubahan disimpan', 'success');
+    notify(
+      canMaster
+        ? `Kontak disimpan ke Master DT ${row['Client Code']} (berlaku untuk semua tiket & upload berikutnya)`
+        : 'Perubahan disimpan',
+      'success'
+    );
     return true;
+  };
+
+  const handleDeleteMasterContact = (clientCode: string) => {
+    const codeKey = normalizeClientCodeKey(clientCode);
+    if (!codeKey || !clientContacts[codeKey]) return;
+    const nextMaster = { ...clientContacts };
+    delete nextMaster[codeKey];
+    setClientContacts(nextMaster);
+    writeJSON(STORAGE_KEYS.CLIENT_CONTACTS, nextMaster);
+    notify(`Master kontak DT ${codeKey} dihapus`, 'info');
+  };
+
+  const handleResetAllMasterContacts = () => {
+    setConfirmState({
+      title: 'Hapus Semua Master Kontak Distributor',
+      message:
+        'Hapus seluruh daftar Master Kontak per Kode Distributor? Tiket tanpa koreksi khusus akan kembali memakai nama dan nomor asli dari file.',
+      confirmLabel: 'Hapus Semua Master',
+      destructive: true,
+      onConfirm: () => {
+        setClientContacts({});
+        try {
+          localStorage.removeItem(STORAGE_KEYS.CLIENT_CONTACTS);
+        } catch {
+          // ignore
+        }
+        notify('Seluruh Master Kontak Distributor dihapus', 'success');
+      },
+    });
   };
 
   const handleResetPhoneRow = (row: TicketRow) => {
@@ -2604,10 +2771,13 @@ export default function App() {
   };
 
   const handleBatchSaveContacts = (
-    updates: Array<{ row: TicketRow; name?: string; phone?: string }>
+    updates: Array<{ row: TicketRow; name?: string; phone?: string }>,
+    saveToMaster = false
   ): { updated: number; unchanged: number; invalidPhones: number } => {
     const nextPhones = { ...phones };
     const nextNames = { ...names };
+    const nextMaster = { ...clientContacts };
+    let masterChanged = false;
     const syncItems: TicketSyncInput[] = [];
     let updated = 0;
     let unchanged = 0;
@@ -2615,9 +2785,12 @@ export default function App() {
 
     updates.forEach(({ row, name, phone }) => {
       const k = row['Ticket No'];
+      const codeKey = normalizeClientCodeKey(row['Client Code']);
+      const canMaster = Boolean(saveToMaster && codeKey && codeKey !== '15000432');
       let rowChanged = false;
       let hasInvalidPhone = false;
 
+      let resolvedPhone: string | undefined;
       if (phone !== undefined) {
         const rawP = String(phone).trim();
         const normP = normPhone(rawP);
@@ -2625,10 +2798,13 @@ export default function App() {
           invalidPhones += 1;
           hasInvalidPhone = true;
         } else {
-          const curPhone = phoneOf(row, nextPhones);
+          resolvedPhone = normP;
+          const curPhone = phoneOf(row, nextPhones, nextMaster);
           const origPhone = normPhone(row['Client Employee Phone Number']);
           if (normP !== curPhone) {
-            if (!normP || normP === origPhone) {
+            if (canMaster) {
+              delete nextPhones[k];
+            } else if (!normP || normP === origPhone) {
               delete nextPhones[k];
             } else {
               nextPhones[k] = normP;
@@ -2638,16 +2814,36 @@ export default function App() {
         }
       }
 
+      let resolvedName: string | undefined;
       if (name !== undefined) {
         const cleanN = String(name).replace(/\s+/g, ' ').trim();
-        const curName = nameOf(row, nextNames);
+        resolvedName = cleanN;
+        const curName = nameOf(row, nextNames, nextMaster);
         const origName = niceName(row['Request For Name']);
         if (cleanN !== curName) {
-          if (!cleanN || cleanN === origName) {
+          if (canMaster) {
+            delete nextNames[k];
+          } else if (!cleanN || cleanN === origName) {
             delete nextNames[k];
           } else {
             nextNames[k] = cleanN;
           }
+          rowChanged = true;
+        }
+      }
+
+      if (canMaster && !hasInvalidPhone && (resolvedPhone || resolvedName)) {
+        const prevM = nextMaster[codeKey];
+        const nextNameVal = resolvedName || prevM?.name;
+        const nextPhoneVal = resolvedPhone || prevM?.phone;
+        if (nextNameVal !== prevM?.name || nextPhoneVal !== prevM?.phone) {
+          nextMaster[codeKey] = {
+            ...(nextNameVal ? { name: nextNameVal } : {}),
+            ...(nextPhoneVal ? { phone: nextPhoneVal } : {}),
+            clientName: row['Client Name'] || prevM?.clientName || '',
+            updatedAt: new Date().toISOString(),
+          };
+          masterChanged = true;
           rowChanged = true;
         }
       }
@@ -2665,13 +2861,22 @@ export default function App() {
       }
     });
 
-    if (updated > 0) {
+    if (updated > 0 || masterChanged) {
       setPhones(nextPhones);
       setNames(nextNames);
       writeJSON(STORAGE_KEYS.PHONE, nextPhones);
       writeJSON(STORAGE_KEYS.NAME, nextNames);
-      pushTicketsToCloud(syncItems);
-      notify(`${updated} kontak berhasil diperbarui dari file koreksi`, 'success');
+      if (masterChanged) {
+        setClientContacts(nextMaster);
+        writeJSON(STORAGE_KEYS.CLIENT_CONTACTS, nextMaster);
+      }
+      if (syncItems.length > 0) pushTicketsToCloud(syncItems);
+      notify(
+        masterChanged
+          ? `${updated} kontak diperbarui & disimpan ke Master Distributor`
+          : `${updated} kontak berhasil diperbarui dari file koreksi`,
+        'success'
+      );
     } else if (invalidPhones > 0) {
       notify(`${invalidPhones} nomor tidak valid dilewati; tidak ada kontak berubah`, 'warning');
     } else {
@@ -2689,7 +2894,11 @@ export default function App() {
   ) => {
     const r = rows[idx];
     if (!r) return;
-    const ph = phoneOverride ? normPhone(phoneOverride) : phoneOf(r, phones);
+    if (optOuts[r['Ticket No']]) {
+      notify('Tiket ini ditandai Opt-Out / Jangan Hubungi', 'warning');
+      return;
+    }
+    const ph = phoneOverride ? normPhone(phoneOverride) : phoneOf(r, phones, clientContacts);
     if (!ph) {
       notify('Nomor HP kosong', 'warning');
       return;
@@ -2762,7 +2971,11 @@ export default function App() {
   const handleCallDistributor = (idx: number) => {
     const r = rows[idx];
     if (!r) return;
-    const ph = phoneOf(r, phones);
+    if (optOuts[r['Ticket No']]) {
+      notify('Tiket ini ditandai Opt-Out / Jangan Hubungi', 'warning');
+      return;
+    }
+    const ph = phoneOf(r, phones, clientContacts);
     if (!validPhone(ph)) {
       notify('Nomor telepon distributor belum valid', 'warning');
       return;
@@ -2774,7 +2987,7 @@ export default function App() {
     a.click();
     a.remove();
 
-    const reqName = nameOf(r, names);
+    const reqName = nameOf(r, names, clientContacts);
     notify(`Memanggil +${ph} (Ka ${reqName})`, 'info');
     setCallResultTarget({ row: r, phone: ph });
   };
@@ -2933,6 +3146,198 @@ export default function App() {
     setTicketRatings([]);
   }, []);
 
+  const handleChangeLocalActorName = useCallback(
+    (name: string) => {
+      const clean = name.trim() || 'Saya';
+      setLocalPicName(clean);
+      try {
+        localStorage.setItem(STORAGE_KEYS.PIC_NAME, clean);
+      } catch {
+        // ignore
+      }
+      notify(`Nama PIC aktif diatur ke "${clean}"`, 'info');
+    },
+    [notify]
+  );
+
+  const handleAssignTickets = useCallback(
+    (rowsToUpdate: TicketRow[], assigneeName: string) => {
+      if (!rowsToUpdate.length) return;
+      const cleanAssignee = assigneeName.trim();
+      const nextAssignees = { ...assignees };
+      const logs: Array<{
+        ticketNo: string;
+        type: TicketActivityType;
+        detail: string;
+        entry: TicketActivityEntry;
+      }> = [];
+      const syncItems: TicketSyncInput[] = [];
+      const at = formatActivityTime();
+
+      rowsToUpdate.forEach((row, idx) => {
+        const k = row['Ticket No'];
+        const prevPic = nextAssignees[k] || '';
+        if (cleanAssignee) {
+          nextAssignees[k] = cleanAssignee;
+        } else {
+          delete nextAssignees[k];
+        }
+        if (prevPic !== cleanAssignee) {
+          const entry = buildActivityEntry(
+            'assigned',
+            cleanAssignee
+              ? `Tiket ditugaskan ke PIC "${cleanAssignee}"`
+              : `Klaim PIC "${prevPic}" dilepas`,
+            idx,
+            at
+          );
+          logs.push({ ticketNo: k, type: 'assigned', detail: entry.detail, entry });
+          syncItems.push(
+            buildTicketSyncPayload(k, {
+              history: [entry, ...(history[k] || [])].slice(0, 50),
+            })
+          );
+        }
+      });
+
+      setAssignees(nextAssignees);
+      writeJSON(STORAGE_KEYS.ASSIGNEE, nextAssignees);
+      if (logs.length > 0) appendHistoryBatch(logs);
+      if (syncItems.length > 0) pushTicketsToCloud(syncItems);
+      notify(
+        cleanAssignee
+          ? `${rowsToUpdate.length} tiket ditugaskan ke PIC "${cleanAssignee}"`
+          : `Klaim PIC dilepas dari ${rowsToUpdate.length} tiket`,
+        cleanAssignee ? 'success' : 'info'
+      );
+    },
+    [assignees, history, buildActivityEntry, appendHistoryBatch, buildTicketSyncPayload, pushTicketsToCloud, notify]
+  );
+
+  const handleSaveEscalation = useCallback(
+    (
+      row: TicketRow,
+      payload: { level: EscalationLevel; reason: string; l2Ticket: string; resolved: boolean }
+    ) => {
+      const k = row['Ticket No'];
+      const at = formatActivityTime();
+      const prev = escalations[k];
+      const nextEsc: TicketEscalation = {
+        level: payload.level,
+        reason: payload.reason,
+        l2Ticket: payload.l2Ticket || undefined,
+        escalatedAt: prev?.escalatedAt || at,
+        escalatedBy: prev?.escalatedBy || currentActorName,
+        resolved: payload.resolved,
+        ...(payload.resolved ? { resolvedAt: prev?.resolvedAt || at } : {}),
+      };
+      const nextAll = { ...escalations, [k]: nextEsc };
+      setEscalations(nextAll);
+      writeJSON(STORAGE_KEYS.ESCALATIONS, nextAll);
+
+      const refTag = payload.l2Ticket ? ` [${payload.l2Ticket}]` : '';
+      const entry = buildActivityEntry(
+        'escalated',
+        payload.resolved
+          ? `Eskalasi ${payload.level}${refTag} ditandai selesai — ${payload.reason}`
+          : `Dieskalasi ke ${payload.level}${refTag} — ${payload.reason}`
+      );
+      const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
+      appendHistoryBatch([
+        { ticketNo: k, type: 'escalated', detail: entry.detail, entry },
+      ]);
+      pushTicketsToCloud([buildTicketSyncPayload(k, { history: nextHist })]);
+      setEscalationRow(null);
+      notify(
+        payload.resolved
+          ? `Eskalasi ${k} ditandai selesai`
+          : `Tiket ${k} dieskalasikan ke ${payload.level}`,
+        payload.resolved ? 'success' : 'warning'
+      );
+    },
+    [escalations, currentActorName, history, buildActivityEntry, appendHistoryBatch, buildTicketSyncPayload, pushTicketsToCloud, notify]
+  );
+
+  const handleRemoveEscalation = useCallback(
+    (row: TicketRow) => {
+      const k = row['Ticket No'];
+      const prev = escalations[k];
+      if (!prev) {
+        setEscalationRow(null);
+        return;
+      }
+      const nextAll = { ...escalations };
+      delete nextAll[k];
+      setEscalations(nextAll);
+      writeJSON(STORAGE_KEYS.ESCALATIONS, nextAll);
+
+      const entry = buildActivityEntry(
+        'escalated',
+        `Status eskalasi (${prev.level}) dihapus dari tiket`
+      );
+      const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
+      appendHistoryBatch([
+        { ticketNo: k, type: 'escalated', detail: entry.detail, entry },
+      ]);
+      pushTicketsToCloud([buildTicketSyncPayload(k, { history: nextHist })]);
+      setEscalationRow(null);
+      notify(`Status eskalasi ${k} dihapus`, 'info');
+    },
+    [escalations, history, buildActivityEntry, appendHistoryBatch, buildTicketSyncPayload, pushTicketsToCloud, notify]
+  );
+
+  const handleToggleOptOut = useCallback(
+    (rowsToUpdate: TicketRow[], enable: boolean, customReason?: string) => {
+      if (!rowsToUpdate.length) return;
+      const reason =
+        customReason?.trim() || 'Permintaan distributor jangan dihubungi lagi';
+      const at = formatActivityTime();
+      const nextOpt = { ...optOuts };
+      const logs: Array<{
+        ticketNo: string;
+        type: TicketActivityType;
+        detail: string;
+        entry: TicketActivityEntry;
+      }> = [];
+      const syncItems: TicketSyncInput[] = [];
+
+      rowsToUpdate.forEach((row, idx) => {
+        const k = row['Ticket No'];
+        if (enable) {
+          nextOpt[k] = { reason, markedAt: at, markedBy: currentActorName };
+        } else {
+          delete nextOpt[k];
+        }
+        const entry = buildActivityEntry(
+          'optout_changed',
+          enable
+            ? `Ditandai Opt-Out (Jangan Hubungi): ${reason}`
+            : 'Status Opt-Out dibuka (kontak diaktifkan kembali)',
+          idx,
+          at
+        );
+        logs.push({ ticketNo: k, type: 'optout_changed', detail: entry.detail, entry });
+        syncItems.push(
+          buildTicketSyncPayload(k, {
+            history: [entry, ...(history[k] || [])].slice(0, 50),
+          })
+        );
+      });
+
+      setOptOuts(nextOpt);
+      writeJSON(STORAGE_KEYS.OPTOUTS, nextOpt);
+      appendHistoryBatch(logs);
+      pushTicketsToCloud(syncItems);
+      notify(
+        enable
+          ? `${rowsToUpdate.length} tiket ditandai Opt-Out (dikecualikan dari antrean WA & SLA)`
+          : `${rowsToUpdate.length} tiket diaktifkan kembali untuk dihubungi`,
+        enable ? 'warning' : 'success'
+      );
+    },
+    [optOuts, currentActorName, history, buildActivityEntry, appendHistoryBatch, buildTicketSyncPayload, pushTicketsToCloud, notify]
+  );
+
   const handleSavePeriodSnapshot = useCallback(
     (snapshot: PeriodSnapshot) => {
       setPeriodSnapshots((prev) => {
@@ -3045,7 +3450,11 @@ export default function App() {
     const r = rows[idx];
     if (!r) return;
     const k = r['Ticket No'];
-    if (!canEmail(r, phones)) {
+    if (optOuts[k]) {
+      notify('Tiket ini ditandai Opt-Out / Jangan Hubungi', 'warning');
+      return;
+    }
+    if (!canEmail(r, phones, clientContacts)) {
       notify('Follow-up email aktif bila nomor WA bermasalah dan email tersedia', 'warning');
       return;
     }
@@ -3057,7 +3466,8 @@ export default function App() {
       maxCaseLen,
       sent,
       statuses,
-      formUrl
+      formUrl,
+      clientContacts
     );
     let text = full;
     if (encodeURIComponent(text).length > 1800) {
@@ -3143,6 +3553,79 @@ export default function App() {
   };
 
   /* ===== Excel / CSV Upload & Export ===== */
+  const commitUploadedDataset = (
+    nextRows: TicketRow[],
+    nextSourceName: string,
+    actionLabel: string
+  ) => {
+    setRows(nextRows);
+    setSourceName(nextSourceName);
+    setActiveDriveFileId(null);
+
+    const saved = writeJSON(STORAGE_KEYS.DATA, { name: nextSourceName, rows: nextRows });
+    if (cloudUser && activeWorkspaceMeta && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
+      syncWorkspaceDataset(
+        activeWorkspaceMeta.id,
+        cloudUser,
+        nextSourceName,
+        nextRows,
+        activeWorkspaceMeta.chunkCount,
+        activeWorkspaceMeta.datasetVersion
+      )
+        .then((nextVer) => {
+          loadedDatasetVersionRef.current = nextVer;
+          notify(`${actionLabel} & disinkronkan ke tim Cloud`, 'success');
+        })
+        .catch((err) => {
+          const msg = markCloudQuotaHit(err);
+          notify(`Dimuat lokal, gagal sinkron ke Cloud: ${msg}`, 'warning');
+        });
+    }
+    const activeToken = getAccessToken();
+    if (activeToken && !activeWorkspaceMeta) {
+      notify(actionLabel, 'success');
+      setConfirmState({
+        title: 'Simpan ke Google Drive?',
+        message: `Dataset "${nextSourceName}" (${nextRows.length} baris) berhasil dimuat. Ingin langsung menyimpannya sebagai file baru di Google Drive?`,
+        confirmLabel: 'Simpan ke Google Drive',
+        cancelLabel: 'Nanti saja',
+        onConfirm: () => {
+          const cleanName = nextSourceName.replace(/\.(xlsx?|csv)$/i, '');
+          handleSaveNewDriveFile(cleanName, true, nextRows, nextSourceName);
+        },
+      });
+    } else if (!saved && banners.length > 0) {
+      setConfirmState({
+        title: 'Penyimpanan Browser Penuh',
+        message:
+          'Penyimpanan browser penuh (kemungkinan karena banner tambahan). Hapus banner tambahan agar data tiket baru bisa disimpan secara permanen, atau gunakan menu Google Drive di sidebar.',
+        confirmLabel: 'Hapus Banner Tambahan & Simpan',
+        destructive: true,
+        onConfirm: () => {
+          setBanners([]);
+          try {
+            localStorage.setItem(STORAGE_KEYS.BANNER, '[]');
+          } catch {
+            // ignore
+          }
+          const retry = writeJSON(STORAGE_KEYS.DATA, { name: nextSourceName, rows: nextRows });
+          if (retry) notify('Banner tambahan dihapus & data berhasil disimpan', 'success');
+        },
+      });
+    } else if (!saved) {
+      try {
+        localStorage.removeItem(STORAGE_KEYS.DATA);
+      } catch {
+        // ignore
+      }
+      if (!activeWorkspaceMeta) {
+        notify('Penyimpanan browser penuh — gunakan Google Drive atau Tim Cloud untuk menyimpan data', 'warning');
+      }
+    } else if (!(cloudUser && activeWorkspaceMeta)) {
+      notify(actionLabel, 'success');
+    }
+  };
+
   const handleUploadTicketFile = async (file: File) => {
     try {
       const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
@@ -3169,72 +3652,12 @@ export default function App() {
         return;
       }
 
-      setRows(data);
-      setSourceName(file.name);
-      setActiveDriveFileId(null);
+      if (isCustomData && rows.length > 0) {
+        setPendingUploadMerge(computeUploadMergeDiff(rows, data, file.name));
+        return;
+      }
 
-      const saved = writeJSON(STORAGE_KEYS.DATA, { name: file.name, rows: data });
-      if (cloudUser && activeWorkspaceMeta && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
-        syncWorkspaceDataset(
-          activeWorkspaceMeta.id,
-          cloudUser,
-          file.name,
-          data,
-          activeWorkspaceMeta.chunkCount,
-          activeWorkspaceMeta.datasetVersion
-        )
-          .then((nextVer) => {
-            loadedDatasetVersionRef.current = nextVer;
-            notify(`${data.length} baris dimuat & disinkronkan ke tim Cloud`, 'success');
-          })
-          .catch((err) => {
-            const msg = markCloudQuotaHit(err);
-            notify(`Dimuat lokal, gagal sinkron ke Cloud: ${msg}`, 'warning');
-          });
-      }
-      const activeToken = getAccessToken();
-      if (activeToken && !activeWorkspaceMeta) {
-        notify(`${data.length} baris dimuat`, 'success');
-        setConfirmState({
-          title: 'Simpan ke Google Drive?',
-          message: `File "${file.name}" (${data.length} baris) berhasil dimuat. Ingin langsung menyimpannya sebagai file baru di Google Drive?`,
-          confirmLabel: 'Simpan ke Google Drive',
-          cancelLabel: 'Nanti saja',
-          onConfirm: () => {
-            const cleanName = file.name.replace(/\.(xlsx?|csv)$/i, '');
-            handleSaveNewDriveFile(cleanName, true, data, file.name);
-          },
-        });
-      } else if (!saved && banners.length > 0) {
-        setConfirmState({
-          title: 'Penyimpanan Browser Penuh',
-          message:
-            'Penyimpanan browser penuh (kemungkinan karena banner tambahan). Hapus banner tambahan agar data tiket baru bisa disimpan secara permanen, atau gunakan menu Google Drive di sidebar.',
-          confirmLabel: 'Hapus Banner Tambahan & Simpan',
-          destructive: true,
-          onConfirm: () => {
-            setBanners([]);
-            try {
-              localStorage.setItem(STORAGE_KEYS.BANNER, '[]');
-            } catch {
-              // ignore
-            }
-            const retry = writeJSON(STORAGE_KEYS.DATA, { name: file.name, rows: data });
-            if (retry) notify('Banner tambahan dihapus & data berhasil disimpan', 'success');
-          },
-        });
-      } else if (!saved) {
-        try {
-          localStorage.removeItem(STORAGE_KEYS.DATA);
-        } catch {
-          // ignore
-        }
-        if (!activeWorkspaceMeta) {
-          notify('Penyimpanan browser penuh — gunakan Google Drive atau Tim Cloud untuk menyimpan data', 'warning');
-        }
-      } else if (!(cloudUser && activeWorkspaceMeta)) {
-        notify(`${data.length} baris berhasil dimuat`, 'success');
-      }
+      commitUploadedDataset(data, file.name, `${data.length} baris berhasil dimuat`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setConfirmState({
@@ -3247,6 +3670,29 @@ export default function App() {
     }
   };
 
+  const handleConfirmUploadMerge = (opts: { updateExisting: boolean; prependNew: boolean }) => {
+    if (!pendingUploadMerge) return;
+    const analysis = pendingUploadMerge;
+    const merged = mergeTicketDatasets(rows, analysis.incomingRows, opts);
+    setPendingUploadMerge(null);
+    commitUploadedDataset(
+      merged,
+      analysis.fileName,
+      `Mode Gabung: +${analysis.newRows.length} tiket baru (${merged.length} total)`
+    );
+  };
+
+  const handleConfirmUploadReplace = () => {
+    if (!pendingUploadMerge) return;
+    const analysis = pendingUploadMerge;
+    setPendingUploadMerge(null);
+    commitUploadedDataset(
+      analysis.incomingRows,
+      analysis.fileName,
+      `${analysis.incomingRows.length} baris dimuat (Mode Ganti Semua)`
+    );
+  };
+
   const handleExportTickets = () => {
     const d = new Date();
     const p = (n: number) => String(n).padStart(2, '0');
@@ -3255,7 +3701,10 @@ export default function App() {
     const head = baseCols.concat([
       'Nama Dipakai',
       'Nomor Penerima',
+      'PIC Penanggung Jawab',
       'Status Tindak Lanjut',
+      'Eskalasi L2',
+      'Opt-Out',
       'Catatan',
       'Waktu Kirim',
       'Isi Form',
@@ -3269,12 +3718,17 @@ export default function App() {
         const k = r['Ticket No'];
         const m = findMatches(r, resp, respMap, rows);
         const x = m[0];
+        const esc = escalations[k];
+        const opt = optOuts[k];
         return baseCols
           .map((c) => (r[c] == null ? '' : String(r[c])))
           .concat([
-            nameOf(r, names),
-            phoneOf(r, phones),
+            nameOf(r, names, clientContacts),
+            phoneOf(r, phones, clientContacts),
+            assignees[k] || '',
             statusOf(r, statuses, sent),
+            esc ? `${esc.level}${esc.resolved ? ' (Selesai)' : ' (Aktif)'}${esc.l2Ticket ? ` [${esc.l2Ticket}]` : ''}` : '',
+            opt ? `Ya (${opt.reason})` : '',
             notes[k] || '',
             sent[k] || '',
             x ? 'Sudah' : resp.length ? 'Belum' : 'Respons belum dimuat',
@@ -3285,6 +3739,17 @@ export default function App() {
           ]);
       })
     );
+
+    const auditTable = buildAuditTrailRows({
+      rows,
+      history,
+      statuses,
+      sent,
+      via,
+      assignees,
+      escalations,
+      optOuts,
+    });
 
     try {
       const wb = XLSX.utils.book_new();
@@ -3301,8 +3766,9 @@ export default function App() {
         'Ringkasan'
       );
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(table), 'Evaluasi CSAT');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(auditTable), 'Log Aktivitas Tim');
       XLSX.writeFile(wb, `${name}.xlsx`);
-      notify('File Excel diekspor', 'success');
+      notify('File Excel (3 sheet termasuk Log Aktivitas Tim) diekspor', 'success');
     } catch {
       const blob = new Blob(['\uFEFF' + toCSV(table)], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a');
@@ -3311,6 +3777,40 @@ export default function App() {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       notify('Diunduh sebagai CSV', 'info');
+    }
+  };
+
+  const handleExportAuditLog = () => {
+    const auditTable = buildAuditTrailRows({
+      rows,
+      history,
+      statuses,
+      sent,
+      via,
+      assignees,
+      escalations,
+      optOuts,
+    });
+    if (auditTable.length <= 1) {
+      notify('Belum ada riwayat aktivitas, penugasan PIC, eskalasi, atau opt-out yang tercatat', 'warning');
+      return;
+    }
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    const fileName = `audit-log-aktivitas-csat-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
+    try {
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(auditTable), 'Log Aktivitas Tim');
+      XLSX.writeFile(wb, `${fileName}.xlsx`);
+      notify(`${auditTable.length - 1} baris Audit Log Aktivitas diekspor ke Excel`, 'success');
+    } catch {
+      const blob = new Blob(['\uFEFF' + toCSV(auditTable)], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${fileName}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      notify('Audit Log diunduh sebagai CSV', 'info');
     }
   };
 
@@ -3845,6 +4345,17 @@ export default function App() {
       >
         <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
         <span>Export Excel</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          closeAfter?.();
+          handleExportAuditLog();
+        }}
+        className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-subtle)]"
+      >
+        <FileSpreadsheet className="h-3.5 w-3.5 text-[var(--accent)]" />
+        <span>Export Audit Log</span>
       </button>
       <button
         type="button"
@@ -4753,6 +5264,12 @@ export default function App() {
                 via={via}
                 phones={phones}
                 names={names}
+                clientContacts={clientContacts}
+                assignees={assignees}
+                currentActorName={currentActorName}
+                teamMemberNames={teamMemberNames}
+                escalations={escalations}
+                optOuts={optOuts}
                 followUpDue={followUpDue}
                 history={history}
                 resp={resp}
@@ -4811,6 +5328,7 @@ export default function App() {
                     // ignore
                   }
                 }}
+                onChangeLocalActorName={handleChangeLocalActorName}
                 onChangeStatus={handleStatusChange}
                 onChangeNote={handleNoteChange}
                 onCommitNoteHistory={handleCommitNoteHistory}
@@ -4818,12 +5336,25 @@ export default function App() {
                 onFocusAgentTasks={handleFocusAgentTasks}
                 onBulkChangeStatus={handleBulkStatusChange}
                 onBulkAddNote={handleBulkAddNote}
+                onAssignTickets={handleAssignTickets}
+                onOpenEscalation={setEscalationRow}
+                onToggleOptOut={handleToggleOptOut}
                 onOpenHistory={setHistoryRow}
                 onCallDistributor={handleCallDistributor}
                 onSendWA={(i) =>
                   openWA(
                     i,
-                    buildMessage(rows[i], template, tplR, names, truncateCase, maxCaseLen, undefined, formUrl),
+                    buildMessage(
+                      rows[i],
+                      template,
+                      tplR,
+                      names,
+                      truncateCase,
+                      maxCaseLen,
+                      undefined,
+                      formUrl,
+                      clientContacts
+                    ),
                     undefined,
                     'initial'
                   )
@@ -4839,7 +5370,8 @@ export default function App() {
                       maxCaseLen,
                       sent,
                       statuses,
-                      formUrl
+                      formUrl,
+                      clientContacts
                     ),
                     undefined,
                     'reminder'
@@ -4856,7 +5388,8 @@ export default function App() {
                       maxCaseLen,
                       sent,
                       statuses,
-                      formUrl
+                      formUrl,
+                      clientContacts
                     ),
                     undefined,
                     'followup'
@@ -4866,7 +5399,9 @@ export default function App() {
                   const row = rows[i];
                   setQueue(null);
                   setPreviewMode(
-                    row && needFu(row, statuses, sent, fuDaysThreshold) ? 'followup' : 'initial'
+                    row && needFu(row, statuses, sent, fuDaysThreshold, optOuts)
+                      ? 'followup'
+                      : 'initial'
                   );
                   setPreviewIdx(i);
                 }}
@@ -4879,6 +5414,7 @@ export default function App() {
                   setRepeatCaseData({ clientCode, clientName, tickets })
                 }
                 onOpenDailyDigest={() => setDailyDigestOpen(true)}
+                onExportAuditLog={handleExportAuditLog}
               />
             )}
 
@@ -4951,6 +5487,7 @@ export default function App() {
               <TemplateTab
                 rows={rows}
                 names={names}
+                clientContacts={clientContacts}
                 statuses={statuses}
                 sent={sent}
                 template={template}
@@ -4974,10 +5511,13 @@ export default function App() {
                 activeFilterLabels={activeTicketFilterLabels}
                 phones={phones}
                 names={names}
+                clientContacts={clientContacts}
                 onClearTicketFilters={handleClearTicketFilters}
                 onSaveRow={handleSavePhoneAndName}
                 onBatchSaveContacts={handleBatchSaveContacts}
                 onResetRow={handleResetPhoneRow}
+                onDeleteMasterContact={handleDeleteMasterContact}
+                onResetAllMasterContacts={handleResetAllMasterContacts}
                 onResetAll={() =>
                   setConfirmState({
                     title: 'Kembalikan Semua Data Asli',
@@ -5037,7 +5577,8 @@ export default function App() {
                   maxCaseLen,
                   sent,
                   statuses,
-                  formUrl
+                  formUrl,
+                  clientContacts
                 )
               : (queue ? queue.mode : previewMode) === 'followup'
                 ? buildFollowupMessage(
@@ -5048,12 +5589,23 @@ export default function App() {
                     maxCaseLen,
                     sent,
                     statuses,
-                    formUrl
+                    formUrl,
+                    clientContacts
                   )
-                : buildMessage(previewRow, template, tplR, names, truncateCase, maxCaseLen, undefined, formUrl)
+                : buildMessage(
+                    previewRow,
+                    template,
+                    tplR,
+                    names,
+                    truncateCase,
+                    maxCaseLen,
+                    undefined,
+                    formUrl,
+                    clientContacts
+                  )
             : ''
         }
-        initialPhone={previewRow ? phoneOf(previewRow, phones) : ''}
+        initialPhone={previewRow ? phoneOf(previewRow, phones, clientContacts) : ''}
         onClose={() => {
           setPreviewIdx(null);
           setQueue(null);
@@ -5061,10 +5613,40 @@ export default function App() {
         onSavePhone={handleSetPhone}
         onResetTemplate={(r) =>
           (queue ? queue.mode : previewMode) === 'reminder'
-            ? buildReminderMessage(r, tplReminder, names, truncateCase, maxCaseLen, sent, statuses, formUrl)
+            ? buildReminderMessage(
+                r,
+                tplReminder,
+                names,
+                truncateCase,
+                maxCaseLen,
+                sent,
+                statuses,
+                formUrl,
+                clientContacts
+              )
             : (queue ? queue.mode : previewMode) === 'followup'
-              ? buildFollowupMessage(r, tplFollowup, names, truncateCase, maxCaseLen, sent, statuses, formUrl)
-              : buildMessage(r, template, tplR, names, truncateCase, maxCaseLen, undefined, formUrl)
+              ? buildFollowupMessage(
+                  r,
+                  tplFollowup,
+                  names,
+                  truncateCase,
+                  maxCaseLen,
+                  sent,
+                  statuses,
+                  formUrl,
+                  clientContacts
+                )
+              : buildMessage(
+                  r,
+                  template,
+                  tplR,
+                  names,
+                  truncateCase,
+                  maxCaseLen,
+                  undefined,
+                  formUrl,
+                  clientContacts
+                )
         }
         onSendWA={(txt, ph) => {
           if (previewIdx === null || !previewRow) return;
@@ -5088,6 +5670,7 @@ export default function App() {
         via={via}
         notes={notes}
         names={names}
+        clientContacts={clientContacts}
         slaHoursThreshold={slaHoursThreshold}
         slaWorkingHoursOnly={slaWorkingHoursOnly}
         onClose={() => setHistoryRow(null)}
@@ -5118,7 +5701,7 @@ export default function App() {
       <CallResultModal
         row={callResultTarget?.row || null}
         phone={callResultTarget?.phone || ''}
-        reqName={callResultTarget ? nameOf(callResultTarget.row, names) : ''}
+        reqName={callResultTarget ? nameOf(callResultTarget.row, names, clientContacts) : ''}
         currentStatus={
           callResultTarget ? statusOf(callResultTarget.row, statuses, sent) : 'Belum'
         }
@@ -5131,7 +5714,7 @@ export default function App() {
         onClose={() => {
           if (callResultTarget) {
             const k = callResultTarget.row['Ticket No'];
-            const reqName = nameOf(callResultTarget.row, names);
+            const reqName = nameOf(callResultTarget.row, names, clientContacts);
             const entry = buildActivityEntry(
               'phone_call',
               `Panggilan telepon dimulai ke +${callResultTarget.phone} (Ka ${reqName})`
@@ -5164,6 +5747,7 @@ export default function App() {
         sent={sent}
         notes={notes}
         names={names}
+        clientContacts={clientContacts}
         resp={resp}
         respMap={respMap}
         slaHoursThreshold={slaHoursThreshold}
@@ -5192,10 +5776,38 @@ export default function App() {
             slaHoursThreshold,
             slaWorkingHoursOnly,
             followUpDue,
+            escalations,
+            optOuts,
           })
         }
         onNotify={notify}
         onClose={() => setDailyDigestOpen(false)}
+      />
+
+      <EscalationModal
+        row={escalationRow}
+        existing={escalationRow ? escalations[escalationRow['Ticket No']] || null : null}
+        note={escalationRow ? notes[escalationRow['Ticket No']] || '' : ''}
+        reqName={escalationRow ? nameOf(escalationRow, names, clientContacts) : ''}
+        reqPhone={escalationRow ? phoneOf(escalationRow, phones, clientContacts) : ''}
+        onSave={(payload) => {
+          if (escalationRow) handleSaveEscalation(escalationRow, payload);
+        }}
+        onRemove={
+          escalationRow && escalations[escalationRow['Ticket No']]
+            ? () => handleRemoveEscalation(escalationRow)
+            : undefined
+        }
+        onNotify={notify}
+        onClose={() => setEscalationRow(null)}
+      />
+
+      <UploadMergeModal
+        analysis={pendingUploadMerge}
+        currentCount={rows.length}
+        onConfirmMerge={handleConfirmUploadMerge}
+        onConfirmReplace={handleConfirmUploadReplace}
+        onClose={() => setPendingUploadMerge(null)}
       />
 
       <ResponseDetailModal

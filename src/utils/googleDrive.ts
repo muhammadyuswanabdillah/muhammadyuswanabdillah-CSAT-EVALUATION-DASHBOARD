@@ -1,7 +1,10 @@
 import type {
+  ClientContactOverride,
   TicketRow,
   TicketStatus,
   TicketActivityEntry,
+  TicketEscalation,
+  TicketOptOut,
   TemplateRatings,
   EmailTemplateSettings,
   ThemeSettings,
@@ -58,6 +61,10 @@ export interface DriveDatasetPayload {
     slaWorkingHoursOnly?: boolean;
     followUpDue?: Record<string, string>;
     periodSnapshots?: PeriodSnapshot[];
+    clientContacts?: Record<string, ClientContactOverride>;
+    assignees?: Record<string, string>;
+    escalations?: Record<string, TicketEscalation>;
+    optOuts?: Record<string, TicketOptOut>;
     history?: Record<string, TicketActivityEntry[]>;
   };
 }

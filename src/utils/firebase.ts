@@ -1,11 +1,32 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from 'firebase/firestore';
 import { getFirestore as getFirestoreLite } from 'firebase/firestore/lite';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createFirestoreDb(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreDb();
 export const dbLite = getFirestoreLite(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
@@ -162,11 +183,35 @@ export function formatCloudError(error: unknown): string {
 }
 
 async function testConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (typeof window !== 'undefined') {
+      window.addEventListener(
+        'online',
+        () => {
+          void testConnection();
+        },
+        { once: true }
+      );
+    }
+    return;
+  }
+
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      const hasValidConfig =
+        Boolean(firebaseConfig?.projectId) &&
+        firebaseConfig.projectId !== 'remixed-project-id' &&
+        Boolean(firebaseConfig?.apiKey) &&
+        Boolean(firebaseConfig?.firestoreDatabaseId);
+      if (!hasValidConfig) {
+        console.error('Please check your Firebase configuration.');
+      } else {
+        console.warn(
+          'Firestore real-time stream unreachable right now (network/proxy restriction); retrying automatically when online.'
+        );
+      }
     }
   }
 }

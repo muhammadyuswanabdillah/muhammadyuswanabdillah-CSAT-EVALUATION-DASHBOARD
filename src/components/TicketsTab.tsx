@@ -30,14 +30,22 @@ import {
   CalendarClock,
   Award,
   Crosshair,
+  UserCheck,
+  UserPlus,
+  ShieldAlert,
+  Ban,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { STATUSES } from '../data/defaults';
 import type {
   BulkNoteMode,
+  ClientContactOverride,
   FormResponse,
   RespColMap,
   SortKey,
   TicketActivityEntry,
+  TicketEscalation,
+  TicketOptOut,
   TicketRow,
   TicketStatus,
 } from '../types/csat';
@@ -46,6 +54,7 @@ import {
   canEmail,
   emailsOf,
   findMatches,
+  getContactOverrideSource,
   getDefaultFollowUpSlotIso,
   getTicketSlaInfo,
   gVal,
@@ -75,6 +84,12 @@ interface TicketsTabProps {
   via: Record<string, string>;
   phones: Record<string, string>;
   names: Record<string, string>;
+  clientContacts: Record<string, ClientContactOverride>;
+  assignees: Record<string, string>;
+  currentActorName: string;
+  teamMemberNames: string[];
+  escalations: Record<string, TicketEscalation>;
+  optOuts: Record<string, TicketOptOut>;
   followUpDue: Record<string, string>;
   history: Record<string, TicketActivityEntry[]>;
   resp: FormResponse[];
@@ -99,12 +114,16 @@ interface TicketsTabProps {
   onChangeSlaHours: (v: number) => void;
   onChangeSlaWorkingHoursOnly: (v: boolean) => void;
   onChangePageSize: (v: number) => void;
+  onChangeLocalActorName: (name: string) => void;
   onChangeStatus: (row: TicketRow, status: TicketStatus) => void;
   onChangeNote: (row: TicketRow, note: string) => void;
   onChangeFollowUpDue: (row: TicketRow, dueAt: string) => void;
   onCommitNoteHistory: (row: TicketRow, prevNote: string, nextNote: string) => void;
   onBulkChangeStatus: (rowsToUpdate: TicketRow[], status: TicketStatus) => void;
   onBulkAddNote: (rowsToUpdate: TicketRow[], noteText: string, mode: BulkNoteMode) => void;
+  onAssignTickets: (rowsToUpdate: TicketRow[], assigneeName: string) => void;
+  onOpenEscalation: (row: TicketRow) => void;
+  onToggleOptOut: (rowsToUpdate: TicketRow[], enable: boolean, reason?: string) => void;
   onOpenHistory: (row: TicketRow) => void;
   onCallDistributor: (idx: number) => void;
   onSendWA: (idx: number) => void;
@@ -118,6 +137,7 @@ interface TicketsTabProps {
   onOpenFormModal: (row: TicketRow) => void;
   onOpenRepeatCase: (clientCode: string, clientName: string, list: TicketRow[]) => void;
   onOpenDailyDigest: () => void;
+  onExportAuditLog: () => void;
   onFocusAgentTasks: (agent: string) => void;
 }
 
@@ -138,6 +158,12 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   via,
   phones,
   names,
+  clientContacts,
+  assignees,
+  currentActorName,
+  teamMemberNames,
+  escalations,
+  optOuts,
   followUpDue,
   history,
   resp,
@@ -162,12 +188,16 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onChangeSlaHours,
   onChangeSlaWorkingHoursOnly,
   onChangePageSize,
+  onChangeLocalActorName,
   onChangeStatus,
   onChangeNote,
   onChangeFollowUpDue,
   onCommitNoteHistory,
   onBulkChangeStatus,
   onBulkAddNote,
+  onAssignTickets,
+  onOpenEscalation,
+  onToggleOptOut,
   onOpenHistory,
   onCallDistributor,
   onSendWA,
@@ -181,6 +211,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onOpenFormModal,
   onOpenRepeatCase,
   onOpenDailyDigest,
+  onExportAuditLog,
   onFocusAgentTasks,
 }) => {
   const [ratingPopOpen, setRatingPopOpen] = useState(false);
@@ -196,6 +227,13 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   const [bulkNoteOpen, setBulkNoteOpen] = useState(false);
   const [bulkNoteText, setBulkNoteText] = useState('');
   const [bulkNoteMode, setBulkNoteMode] = useState<BulkNoteMode>('append');
+  const [bulkAssigneeInput, setBulkAssigneeInput] = useState<string>(() => currentActorName || '');
+  const [editingActor, setEditingActor] = useState(false);
+  const [actorDraft, setActorDraft] = useState(currentActorName);
+
+  useEffect(() => {
+    setActorDraft(currentActorName);
+  }, [currentActorName]);
 
   const ratingRef = useRef<HTMLDivElement | null>(null);
   const statusRef = useRef<HTMLDivElement | null>(null);
@@ -254,11 +292,11 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   const phoneCounts = useMemo(() => {
     const m = new Map<string, number>();
     rows.forEach((r) => {
-      const p = phoneOf(r, phones);
+      const p = phoneOf(r, phones, clientContacts);
       if (p) m.set(p, (m.get(p) || 0) + 1);
     });
     return m;
-  }, [rows, phones]);
+  }, [rows, phones, clientContacts]);
 
   const clientTicketMap = useMemo(() => {
     const map = new Map<string, TicketRow[]>();
@@ -276,20 +314,26 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     () =>
       filteredAndSorted
         .filter(
-          ({ r }) => statusOf(r, statuses, sent) === 'Belum' && validPhone(phoneOf(r, phones))
+          ({ r }) =>
+            !optOuts[r['Ticket No']] &&
+            statusOf(r, statuses, sent) === 'Belum' &&
+            validPhone(phoneOf(r, phones, clientContacts))
         )
         .map((x) => x.i),
-    [filteredAndSorted, statuses, sent, phones]
+    [filteredAndSorted, statuses, sent, phones, clientContacts, optOuts]
   );
 
   const fuQueueIndices = useMemo(
     () =>
       filteredAndSorted
         .filter(
-          ({ r }) => needFu(r, statuses, sent, fuDaysThreshold) && validPhone(phoneOf(r, phones))
+          ({ r }) =>
+            !optOuts[r['Ticket No']] &&
+            needFu(r, statuses, sent, fuDaysThreshold, optOuts) &&
+            validPhone(phoneOf(r, phones, clientContacts))
         )
         .map((x) => x.i),
-    [filteredAndSorted, statuses, sent, fuDaysThreshold, phones]
+    [filteredAndSorted, statuses, sent, fuDaysThreshold, phones, clientContacts, optOuts]
   );
 
   const uniqueAgents = useMemo(() => {
@@ -299,6 +343,18 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     });
     return [...set].sort((a, b) => a.localeCompare(b, 'id'));
   }, [rows]);
+
+  const picSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    if (currentActorName.trim()) set.add(currentActorName.trim());
+    teamMemberNames.forEach((n) => {
+      if (n.trim()) set.add(n.trim());
+    });
+    Object.values(assignees).forEach((n) => {
+      if (n.trim()) set.add(n.trim());
+    });
+    return [...set].sort((a, b) => a.localeCompare(b, 'id'));
+  }, [currentActorName, teamMemberNames, assignees]);
 
   const selectedSet = useMemo(() => new Set(selectedTicketNos), [selectedTicketNos]);
 
@@ -313,9 +369,11 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   const selectedSendableIndices = useMemo(
     () =>
       selectedRowEntries
-        .filter(({ r }) => validPhone(phoneOf(r, phones)))
+        .filter(
+          ({ r }) => !optOuts[r['Ticket No']] && validPhone(phoneOf(r, phones, clientContacts))
+        )
         .map((x) => x.i),
-    [selectedRowEntries, phones]
+    [selectedRowEntries, phones, clientContacts, optOuts]
   );
 
   const totalPages = Math.max(1, Math.ceil(filteredAndSorted.length / pageSize));
@@ -336,20 +394,62 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     const nNew = rows.filter((r) => statusOf(r, statuses, sent) === 'Belum').length;
     const nSent = rows.length - nNew;
     const nDone = rows.filter((r) => statusOf(r, statuses, sent) === 'Selesai').length;
-    const nFu = rows.filter((r) => needFu(r, statuses, sent, fuDaysThreshold)).length;
+    const nFu = rows.filter((r) => needFu(r, statuses, sent, fuDaysThreshold, optOuts)).length;
     const nSla = rows.filter(
-      (r) => getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly).breached
+      (r) =>
+        !optOuts[r['Ticket No']] &&
+        getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly).breached
     ).length;
     const nDueToday = rows.filter((r) => {
+      if (optOuts[r['Ticket No']]) return false;
       const st = statusOf(r, statuses, sent);
       return (
         st !== 'Selesai' &&
         Boolean(parseFollowUpDueStatus(followUpDue[r['Ticket No']])?.isDueOrOverdue)
       );
     }).length;
-    const nBadPh = rows.filter((r) => !validPhone(phoneOf(r, phones))).length;
-    return { total: rows.length, avg, low, nSent, nNew, nDone, nFu, nSla, nDueToday, nBadPh };
-  }, [rows, statuses, sent, fuDaysThreshold, slaHoursThreshold, slaWorkingHoursOnly, followUpDue, phones]);
+    const nBadPh = rows.filter((r) => !validPhone(phoneOf(r, phones, clientContacts))).length;
+    const actorLower = currentActorName.trim().toLowerCase();
+    const nMine = actorLower
+      ? rows.filter(
+          (r) => (assignees[r['Ticket No']] || '').trim().toLowerCase() === actorLower
+        ).length
+      : 0;
+    const nEscalated = rows.filter((r) => {
+      const esc = escalations[r['Ticket No']];
+      return Boolean(esc) && !esc.resolved;
+    }).length;
+    const nOptOut = rows.filter((r) => Boolean(optOuts[r['Ticket No']])).length;
+    return {
+      total: rows.length,
+      avg,
+      low,
+      nSent,
+      nNew,
+      nDone,
+      nFu,
+      nSla,
+      nDueToday,
+      nBadPh,
+      nMine,
+      nEscalated,
+      nOptOut,
+    };
+  }, [
+    rows,
+    statuses,
+    sent,
+    fuDaysThreshold,
+    slaHoursThreshold,
+    slaWorkingHoursOnly,
+    followUpDue,
+    phones,
+    clientContacts,
+    optOuts,
+    assignees,
+    currentActorName,
+    escalations,
+  ]);
 
   const agentScorecard = useMemo(() => {
     const map = new Map<
@@ -426,6 +526,10 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     __ph: 'Nomor bermasalah',
     __sla: 'Lewat SLA',
     __due_today: 'Jatuh Tempo Hari Ini',
+    __mine: 'Tiket Saya',
+    __unassigned: 'Belum Diklaim',
+    __escalated: 'Dieskalasi L2',
+    __optout: 'Opt-Out',
   };
   const statusLabel =
     selectedStatuses.length === 0
@@ -469,6 +573,22 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     selectedRatings.length === 0 &&
     selectedStatuses.length === 1 &&
     selectedStatuses[0] === '__due_today';
+  const isMinePreset =
+    selectedRatings.length === 0 &&
+    selectedStatuses.length === 1 &&
+    selectedStatuses[0] === '__mine';
+  const isUnassignedPreset =
+    selectedRatings.length === 0 &&
+    selectedStatuses.length === 1 &&
+    selectedStatuses[0] === '__unassigned';
+  const isEscalatedPreset =
+    selectedRatings.length === 0 &&
+    selectedStatuses.length === 1 &&
+    selectedStatuses[0] === '__escalated';
+  const isOptOutPreset =
+    selectedRatings.length === 0 &&
+    selectedStatuses.length === 1 &&
+    selectedStatuses[0] === '__optout';
 
   const pageNums = useMemo(() => {
     const nums: number[] = [];
@@ -784,17 +904,156 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (isMinePreset) {
+                onChangeStatuses([]);
+              } else {
+                onChangeRatings([]);
+                onChangeStatuses(['__mine']);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              isMinePreset
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+            }`}
+          >
+            <UserCheck className="h-3.5 w-3.5" />
+            <span>Tiket Saya</span>
+            {kpis.nMine > 0 && (
+              <span className="rounded bg-[var(--accent)] px-1.5 py-0.5 font-mono-num text-[10px] font-bold leading-none text-[var(--accent-fg)]">
+                {kpis.nMine}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (isUnassignedPreset) {
+                onChangeStatuses([]);
+              } else {
+                onChangeRatings([]);
+                onChangeStatuses(['__unassigned']);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              isUnassignedPreset
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)] hover:border-[var(--accent)]'
+            }`}
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            <span>Belum Diklaim</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (isEscalatedPreset) {
+                onChangeStatuses([]);
+              } else {
+                onChangeRatings([]);
+                onChangeStatuses(['__escalated']);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              isEscalatedPreset
+                ? 'border-[var(--danger)] bg-[var(--danger-soft)] text-[var(--danger)]'
+                : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)] hover:border-[var(--danger)]/60 hover:text-[var(--danger)]'
+            }`}
+          >
+            <ShieldAlert className="h-3.5 w-3.5" />
+            <span>Dieskalasi L2</span>
+            {kpis.nEscalated > 0 && (
+              <span className="rounded bg-[var(--danger)] px-1.5 py-0.5 font-mono-num text-[10px] font-bold leading-none text-white">
+                {kpis.nEscalated}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (isOptOutPreset) {
+                onChangeStatuses([]);
+              } else {
+                onChangeRatings([]);
+                onChangeStatuses(['__optout']);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              isOptOutPreset
+                ? 'border-[var(--text)] bg-[var(--surface)] text-[var(--text)]'
+                : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]'
+            }`}
+          >
+            <Ban className="h-3.5 w-3.5" />
+            <span>Opt-Out</span>
+            {kpis.nOptOut > 0 && (
+              <span className="rounded bg-[var(--border)] px-1.5 py-0.5 font-mono-num text-[10px] font-bold leading-none text-[var(--text)]">
+                {kpis.nOptOut}
+              </span>
+            )}
+          </button>
 
-          {hasAnyFilter && (
-            <button
-              type="button"
-              onClick={onClearAllFilters}
-              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
-            >
-              <RotateCcw className="h-3 w-3" />
-              Reset Filter
-            </button>
-          )}
+          {/* Active PIC name indicator & quick edit */}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {editingActor ? (
+              <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)] bg-[var(--surface)] px-2 py-1 text-xs">
+                <span className="text-[11px] font-semibold text-[var(--muted)]">PIC Saya:</span>
+                <input
+                  type="text"
+                  value={actorDraft}
+                  onChange={(e) => setActorDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      onChangeLocalActorName(actorDraft.trim() || 'Saya');
+                      setEditingActor(false);
+                    } else if (e.key === 'Escape') {
+                      setActorDraft(currentActorName);
+                      setEditingActor(false);
+                    }
+                  }}
+                  className="w-28 bg-transparent text-xs font-semibold text-[var(--text)] focus:outline-none"
+                  placeholder="Nama Anda"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeLocalActorName(actorDraft.trim() || 'Saya');
+                    setEditingActor(false);
+                  }}
+                  className="rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-fg)]"
+                >
+                  Simpan
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setEditingActor(true)}
+                title="Nama PIC aktif untuk klaim tiket & filter Tiket Saya (klik untuk ganti nama lokal)"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--text)]"
+              >
+                <UserCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>
+                  PIC Aktif: <strong className="text-[var(--text)]">{currentActorName}</strong>
+                </span>
+              </button>
+            )}
+
+            {hasAnyFilter && (
+              <button
+                type="button"
+                onClick={onClearAllFilters}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset Filter
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -935,6 +1194,10 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                   { val: '__sla', label: 'Lewat SLA' },
                   { val: '__due_today', label: 'Jatuh Tempo Hari Ini' },
                   { val: '__ph', label: 'Nomor bermasalah' },
+                  { val: '__mine', label: `Tiket Saya (${currentActorName})` },
+                  { val: '__unassigned', label: 'Belum Diklaim PIC' },
+                  { val: '__escalated', label: 'Dieskalasi L2/Supervisor' },
+                  { val: '__optout', label: 'Opt-Out (Jangan Hubungi)' },
                 ].map((item) => {
                   const checked = selectedStatuses.includes(item.val);
                   return (
@@ -1132,6 +1395,15 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
             </span>
             <button
               type="button"
+              onClick={onExportAuditLog}
+              title="Unduh file Excel Log Aktivitas Tim lengkap dengan pelaku, waktu, eskalasi, dan opt-out"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Export Audit Log
+            </button>
+            <button
+              type="button"
               onClick={onOpenDailyDigest}
               title="Buat ringkasan evaluasi harian siap tempel atau kirim ke grup WhatsApp Leader"
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
@@ -1234,13 +1506,57 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                 Catatan Massal
               </button>
 
+              <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1">
+                <input
+                  type="text"
+                  list="pic-suggestions-list"
+                  value={bulkAssigneeInput}
+                  onChange={(e) => setBulkAssigneeInput(e.target.value)}
+                  placeholder="Nama PIC..."
+                  aria-label="Nama PIC massal"
+                  className="w-28 rounded-md bg-[var(--surface-subtle)] px-2 py-1 text-xs text-[var(--text)] focus:outline-none"
+                />
+                <datalist id="pic-suggestions-list">
+                  {picSuggestions.map((n) => (
+                    <option key={n} value={n} />
+                  ))}
+                </datalist>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAssignTickets(
+                      selectedRowEntries.map((x) => x.r),
+                      bulkAssigneeInput.trim() || currentActorName
+                    )
+                  }
+                  className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                >
+                  Tugaskan PIC
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const targetRows = selectedRowEntries.map((x) => x.r);
+                  const allOptOut = targetRows.every((r) => Boolean(optOuts[r['Ticket No']]));
+                  onToggleOptOut(targetRows, !allOptOut);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--danger)] hover:text-[var(--danger)] whitespace-nowrap"
+              >
+                <Ban className="h-3.5 w-3.5" />
+                {selectedRowEntries.every(({ r }) => Boolean(optOuts[r['Ticket No']]))
+                  ? 'Aktifkan Kontak'
+                  : 'Tandai Opt-Out'}
+              </button>
+
               <button
                 type="button"
                 disabled={selectedSendableIndices.length === 0}
                 onClick={() => onStartQueue(selectedSendableIndices)}
                 title={
                   selectedSendableIndices.length > 0
-                    ? `Jalankan antrean kirim WA untuk ${selectedSendableIndices.length} tiket bernomor valid`
+                    ? `Jalankan antrean kirim WA untuk ${selectedSendableIndices.length} tiket bernomor valid (non-opt-out)`
                     : 'Tidak ada tiket terpilih dengan nomor WA valid'
                 }
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
@@ -1417,7 +1733,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                   className="cursor-pointer select-none px-3 py-3 hover:text-[var(--accent)] whitespace-nowrap"
                 >
                   <span className="inline-flex items-center gap-1">
-                    Agent L1 {renderSortIcon('agent')}
+                    Agent L1 &amp; PIC {renderSortIcon('agent')}
                   </span>
                 </th>
                 <th
@@ -1474,13 +1790,22 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                 const k = r['Ticket No'];
                 const st = statusOf(r, statuses, sent);
                 const n = ratingOf(r);
-                const ph = phoneOf(r, phones);
+                const ph = phoneOf(r, phones, clientContacts);
+                const reqName = nameOf(r, names, clientContacts);
+                const contactSource = getContactOverrideSource(r, phones, names, clientContacts);
                 const phoneValid = validPhone(ph);
                 const dupCount = ph ? phoneCounts.get(ph) || 0 : 0;
                 const matches = findMatches(r, resp, respMap, rows);
-                const isNeedFu = needFu(r, statuses, sent, fuDaysThreshold);
+                const optOut = optOuts[k];
+                const isOptOut = Boolean(optOut);
+                const escalation = escalations[k];
+                const picName = (assignees[k] || '').trim();
+                const isMine =
+                  Boolean(picName) &&
+                  picName.toLowerCase() === currentActorName.trim().toLowerCase();
+                const isNeedFu = needFu(r, statuses, sent, fuDaysThreshold, optOuts);
                 const age = ageDays(r, statuses, sent);
-                const emailReady = canEmail(r, phones);
+                const emailReady = !isOptOut && canEmail(r, phones, clientContacts);
 
                 const isSelected = selectedSet.has(k);
                 const sla = getTicketSlaInfo(
@@ -1500,9 +1825,11 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                   <tr
                     key={k}
                     className={`border-b border-[var(--border)] transition-colors last:border-b-0 ${
-                      isSelected
-                        ? 'bg-[var(--accent-soft)]/35 hover:bg-[var(--accent-soft)]/50'
-                        : 'hover:bg-[var(--surface-subtle)]'
+                      isOptOut
+                        ? 'bg-[var(--surface-subtle)]/70 opacity-85'
+                        : isSelected
+                          ? 'bg-[var(--accent-soft)]/35 hover:bg-[var(--accent-soft)]/50'
+                          : 'hover:bg-[var(--surface-subtle)]'
                     }`}
                   >
                     <td className="px-3 py-3 align-top text-center">
@@ -1524,13 +1851,39 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                       <div className="mt-0.5 font-mono-num text-[11px] text-[var(--muted)]">
                         {r['Date']}
                       </div>
-                      {sla.breached && (
+                      {!isOptOut && sla.breached && (
                         <div
                           title={`Tiket rating rendah belum ditindaklanjuti selama ${sla.elapsedLabel} (batas SLA ${slaHoursThreshold} jam)`}
                           className="mt-1 inline-flex items-center gap-1 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--danger)]"
                         >
                           <AlertTriangle className="h-3 w-3 shrink-0" />
                           Lewat SLA · {sla.elapsedLabel}
+                        </div>
+                      )}
+                      {escalation && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => onOpenEscalation(r)}
+                            title={escalation.reason}
+                            className={`mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              escalation.resolved
+                                ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                                : 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                            }`}
+                          >
+                            <ShieldAlert className="h-3 w-3 shrink-0" />
+                            {escalation.resolved ? `${escalation.level} Selesai` : `Eskalasi ${escalation.level}`}
+                          </button>
+                        </div>
+                      )}
+                      {isOptOut && (
+                        <div
+                          title={optOut.reason}
+                          className="mt-1 inline-flex items-center gap-1 rounded bg-[var(--border)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--text)]"
+                        >
+                          <Ban className="h-3 w-3 shrink-0" />
+                          Opt-Out · Jangan Hubungi
                         </div>
                       )}
                     </td>
@@ -1558,13 +1911,16 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                     </td>
 
                     <td className="min-w-[155px] px-3 py-3 align-top">
-                      <div className="font-semibold text-[var(--text)]">
-                        {nameOf(r, names)}
-                      </div>
+                      <div className="font-semibold text-[var(--text)]">{reqName}</div>
                       <div className="mt-0.5 font-mono-num text-[11px] text-[var(--muted)]">
                         {ph ? `+${ph}` : 'No HP kosong'}
-                        {phones[k] ? ' (diubah)' : ''}
+                        {contactSource === 'ticket' ? ' (diubah)' : ''}
                       </div>
+                      {contactSource === 'master' && (
+                        <div className="mt-1 inline-flex items-center gap-1 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+                          Master DT
+                        </div>
+                      )}
                       {ph && !phoneValid && (
                         <div className="mt-1 inline-flex items-center gap-1 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--danger)]">
                           <PhoneOff className="h-3 w-3" />
@@ -1578,8 +1934,41 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                       )}
                     </td>
 
-                    <td className="px-3 py-3 align-top font-medium text-[var(--text)]">
-                      {r['Resolver'] || '–'}
+                    <td className="min-w-[130px] px-3 py-3 align-top font-medium text-[var(--text)]">
+                      <div>{r['Resolver'] || '–'}</div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        {picName ? (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              isMine
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)]'
+                            }`}
+                          >
+                            <UserCheck className="h-2.5 w-2.5 shrink-0" />
+                            PIC: {picName}
+                            <button
+                              type="button"
+                              onClick={() => onAssignTickets([r], '')}
+                              title="Lepas klaim PIC"
+                              aria-label={`Lepas PIC tiket ${k}`}
+                              className="ml-0.5 text-[var(--muted)] hover:text-[var(--danger)]"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onAssignTickets([r], currentActorName)}
+                            title={`Klaim tiket ini sebagai PIC (${currentActorName})`}
+                            className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                          >
+                            <UserPlus className="h-2.5 w-2.5" />
+                            Ambil
+                          </button>
+                        )}
+                      </div>
                     </td>
 
                     <td className="px-3 py-3 align-top">
@@ -1658,6 +2047,12 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                         <div className="mt-1 font-mono-num text-[10px] text-[var(--muted)]">
                           Kirim {sent[k]}
                           {via[k] ? ' · via Email' : ''}
+                        </div>
+                      )}
+
+                      {isOptOut && (
+                        <div className="mt-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-1 text-[10px] font-medium text-[var(--text)]">
+                          <span className="font-bold">Opt-Out:</span> {optOut.reason}
                         </div>
                       )}
 
@@ -1764,12 +2159,14 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                       <div className="flex flex-col gap-1.5">
                         <button
                           type="button"
-                          disabled={!phoneValid}
+                          disabled={isOptOut || !phoneValid}
                           onClick={() => onCallDistributor(i)}
                           title={
-                            phoneValid
-                              ? `Hubungi nomor distributor +${ph} (Ka ${nameOf(r, names)})`
-                              : 'Nomor telepon distributor belum valid'
+                            isOptOut
+                              ? 'Kontak ditandai Opt-Out / Jangan Hubungi'
+                              : phoneValid
+                                ? `Hubungi nomor distributor +${ph} (Ka ${reqName})`
+                                : 'Nomor telepon distributor belum valid'
                           }
                           className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--accent)]/45 bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
                         >
@@ -1779,12 +2176,14 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                         {isNeedFu ? (
                           <button
                             type="button"
-                            disabled={!phoneValid}
+                            disabled={isOptOut || !phoneValid}
                             onClick={() => onSendFollowupWA(i)}
                             title={
-                              phoneValid
-                                ? `Kirim pengingat follow-up WA (${age ?? fuDaysThreshold} hari belum dibalas)`
-                                : 'Nomor WA belum valid'
+                              isOptOut
+                                ? 'Kontak ditandai Opt-Out / Jangan Hubungi'
+                                : phoneValid
+                                  ? `Kirim pengingat follow-up WA (${age ?? fuDaysThreshold} hari belum dibalas)`
+                                  : 'Nomor WA belum valid'
                             }
                             className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--warning)] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
                           >
@@ -1794,8 +2193,9 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                         ) : (
                           <button
                             type="button"
-                            disabled={!phoneValid}
+                            disabled={isOptOut || !phoneValid}
                             onClick={() => onSendWA(i)}
+                            title={isOptOut ? 'Kontak ditandai Opt-Out / Jangan Hubungi' : undefined}
                             className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
                           >
                             <Send className="h-3 w-3" />
@@ -1804,12 +2204,14 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                         )}
                         <button
                           type="button"
-                          disabled={!phoneValid}
+                          disabled={isOptOut || !phoneValid}
                           onClick={() => onSendReminderWA(i)}
                           title={
-                            phoneValid
-                              ? 'Kirim pesan Reminder Follow-up WA'
-                              : 'Nomor WA belum valid'
+                            isOptOut
+                              ? 'Kontak ditandai Opt-Out / Jangan Hubungi'
+                              : phoneValid
+                                ? 'Kirim pesan Reminder Follow-up WA'
+                                : 'Nomor WA belum valid'
                           }
                           className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--warning)]/60 bg-[var(--warning-soft)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--warning)] transition-colors hover:border-[var(--warning)] hover:bg-[var(--warning)] hover:text-white disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
                         >
@@ -1838,14 +2240,48 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                           disabled={!emailReady}
                           onClick={() => onSendEmail(i)}
                           title={
-                            emailReady
-                              ? `Kirim follow-up lewat email ke ${emailsOf(r).join(', ')}`
-                              : 'Aktif jika nomor WA bermasalah dan email tersedia'
+                            isOptOut
+                              ? 'Kontak ditandai Opt-Out / Jangan Hubungi'
+                              : emailReady
+                                ? `Kirim follow-up lewat email ke ${emailsOf(r).join(', ')}`
+                                : 'Aktif jika nomor WA bermasalah dan email tersedia'
                           }
                           className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
                         >
                           <Mail className="h-3 w-3" />
                           Follow-up Email
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenEscalation(r)}
+                          title="Eskalasikan kasus kritis ke L2 DMS / Supervisor dengan kronologi siap kirim"
+                          className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                            escalation
+                              ? escalation.resolved
+                                ? 'border-[var(--success)]/45 bg-[var(--success-soft)] text-[var(--success)]'
+                                : 'border-[var(--danger)]/50 bg-[var(--danger-soft)] text-[var(--danger)]'
+                              : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--danger)] hover:text-[var(--danger)]'
+                          }`}
+                        >
+                          <ShieldAlert className="h-3 w-3" />
+                          {escalation ? (escalation.resolved ? 'L2 Selesai' : 'Detail L2') : 'Eskalasi L2'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onToggleOptOut([r], !isOptOut)}
+                          title={
+                            isOptOut
+                              ? 'Aktifkan kembali kontak (hapus status Opt-Out)'
+                              : 'Tandai distributor meminta jangan dihubungi lagi (kecualikan dari antrean WA & SLA)'
+                          }
+                          className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                            isOptOut
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]'
+                          }`}
+                        >
+                          <Ban className="h-3 w-3" />
+                          {isOptOut ? 'Buka Opt-Out' : 'Opt-Out'}
                         </button>
                         <button
                           type="button"

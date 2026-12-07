@@ -20,24 +20,29 @@ const GUIDE_SECTIONS = [
     items: [
       <>
         Upload file CSAT (Excel/CSV) lewat <strong>Upload Excel</strong> (kolom{' '}
-        <strong>Ticket No</strong> wajib ada), atau masuk ke <strong>Tim Cloud</strong> agar
-        dataset tim otomatis tersinkron ke perangkat Anda.
+        <strong>Ticket No</strong> wajib ada), lalu pilih <strong>Mode Gabung</strong> untuk
+        menambahkan tiket baru tanpa menghapus progres lama atau <strong>Ganti Semua</strong>; Anda
+        juga dapat masuk ke <strong>Tim Cloud</strong> agar dataset tim otomatis tersinkron.
       </>,
       <>
-        Periksa dan rapikan nama serta nomor penerima pada menu <strong>Nama &amp; Nomor</strong>.
+        Periksa dan rapikan nama serta nomor penerima pada menu <strong>Nama &amp; Nomor</strong>{' '}
+        (aktifkan <strong>Simpan ke Master DT</strong> bila perbaikan berlaku permanen untuk kode
+        distributor terkait).
       </>,
       <>
-        Hubungi distributor melalui tombol <strong>Call</strong>, kirim pesan awal lewat{' '}
-        <strong>Kirim WA</strong> atau <strong>Follow-up Email</strong>, lalu kirim pengingat via{' '}
-        <strong>Reminder WA</strong> bila dibutuhkan.
+        Klaim atau bagi tugas tiket melalui <strong>Ambil / Tugaskan PIC</strong>, lalu hubungi
+        distributor lewat tombol <strong>Call</strong>, <strong>Kirim WA</strong>,{' '}
+        <strong>Follow-up Email</strong>, atau <strong>Reminder WA</strong> (aktifkan{' '}
+        <strong>Opt-Out</strong> bila distributor menolak dihubungi lagi).
       </>,
       <>
-        Perbarui status tindak lanjut, isi catatan, dan pantau <strong>Riwayat Aktivitas</strong>{' '}
-        serta batas waktu <strong>SLA</strong>.
+        Perbarui status tindak lanjut, isi catatan, pantau <strong>Riwayat Aktivitas</strong> dan{' '}
+        <strong>SLA</strong>, atau gunakan <strong>Eskalasi L2</strong> untuk kasus kritis.
       </>,
       <>
         Muat respons Google Form (atau cek notifikasi popup saat respons baru masuk), lalu klik{' '}
-        <strong>Export Excel</strong> untuk menyusun laporan.
+        <strong>Export Excel</strong> atau <strong>Export Audit Log</strong> untuk menyusun
+        laporan dan log aktivitas tim.
       </>,
     ],
   },
@@ -49,8 +54,16 @@ const GUIDE_SECTIONS = [
       <>
         Gunakan pencarian, <strong>Preset cepat</strong> (<em>Prioritas Rating ≤ 2</em>,{' '}
         <em>Siap Follow-up</em>, <em>Jatuh Tempo Hari Ini</em>, <em>Perlu Cek Nomor</em>,{' '}
-        <em>Lewat SLA</em>), filter multi-rating, filter status, filter <strong>Agent L1</strong>,
-        serta rentang tanggal tiket.
+        <em>Lewat SLA</em>, <em>Tiket Saya</em>, <em>Belum Diklaim</em>,{' '}
+        <em>Dieskalasi L2</em>, dan <em>Opt-Out</em>), filter multi-rating, filter status, filter{' '}
+        <strong>Agent L1</strong>, serta rentang tanggal tiket.
+      </>,
+      <>
+        <strong>Klaim &amp; Penugasan PIC</strong>: pastikan nama pada lencana{' '}
+        <strong>PIC Aktif</strong> sudah sesuai, klik <strong>Ambil</strong> / <strong>Lepas</strong>{' '}
+        pada baris tiket atau pilih PIC tujuan untuk membagi antrean kerja, lalu gunakan preset{' '}
+        <strong>Tiket Saya</strong> atau <strong>Belum Diklaim</strong> agar tidak terjadi dobel
+        tindak lanjut.
       </>,
       <>
         <strong>Scorecard &amp; Fokus Tugas per Agent L1</strong>: buka panel{' '}
@@ -60,7 +73,8 @@ const GUIDE_SECTIONS = [
       </>,
       <>
         <strong>Aksi Massal</strong>: centang beberapa tiket sekaligus untuk mengubah status secara
-        serentak, menambah/menimpa catatan massal, atau memasukkannya ke antrean{' '}
+        serentak, menambah/menimpa catatan massal, <strong>Tugaskan PIC</strong> massal, menandai{' '}
+        <strong>Opt-Out</strong> massal, atau memasukkannya ke antrean{' '}
         <strong>Kirim berurutan</strong>.
       </>,
       <>
@@ -111,16 +125,31 @@ const GUIDE_SECTIONS = [
         langsung ke grup WhatsApp.
       </>,
       <>
+        <strong>Eskalasi Kasus Kritis ke L2 / Supervisor</strong>: klik tombol{' '}
+        <strong>Eskalasi L2</strong> di baris tiket untuk menyusun ringkasan kronologi otomatis
+        (rating, kontak, riwayat telepon/WA, dan isi form terakhir), mengirimnya langsung ke L2 DMS
+        atau Supervisor via WA/Email/Salin, serta menandai status <em>L2 Selesai</em> saat kasus
+        tuntas.
+      </>,
+      <>
+        <strong>Penanda Opt-Out (Jangan Hubungi Lagi)</strong>: aktifkan toggle{' '}
+        <strong>Opt-Out</strong> di baris tiket atau via aksi massal jika distributor menolak
+        dihubungi. Tiket Opt-Out otomatis menonaktifkan tombol Call/WA/Email serta dikecualikan dari
+        antrean Kirim berurutan, hitungan perlu follow-up, pelanggaran SLA, dan daftar urgent Rekap
+        Harian.
+      </>,
+      <>
         <strong>Riwayat Aktivitas &amp; SLA Jam Kerja L1</strong>: buka ikon riwayat pada setiap
         baris tiket untuk melihat log panggilan telepon, kirim WA/Reminder/Email, perubahan
-        status/catatan/jadwal beserta nama pelaku, serta evaluasi batas jam{' '}
-        <strong>SLA prioritas</strong> rating ≤ 2. Centang{' '}
+        status/catatan/jadwal, penugasan PIC, eskalasi, dan opt-out beserta nama pelaku serta
+        evaluasi batas jam <strong>SLA prioritas</strong> rating ≤ 2. Centang{' '}
         <strong>Jam kerja L1 (Sen–Sab 08–20 WIB)</strong> agar hari Minggu dan jam istirahat
         malam tidak dihitung sebagai keterlambatan SLA.
       </>,
       <>
-        <strong>Urutkan, Halaman &amp; Mode Presentasi</strong>: klik judul kolom untuk mengurutkan,
-        atur jumlah baris (10–100), dan gunakan <strong>Mode Presentasi</strong> (tekan{' '}
+        <strong>Urutkan, Halaman, Audit Log &amp; Mode Presentasi</strong>: klik judul kolom untuk
+        mengurutkan, atur jumlah baris (10–100), unduh log aktivitas lewat{' '}
+        <strong>Export Audit Log</strong>, dan gunakan <strong>Mode Presentasi</strong> (tekan{' '}
         <kbd className="rounded border border-[var(--border)] px-1 text-[11px]">Esc</kbd> untuk
         keluar) untuk tampilan ringkasan layar penuh tanpa data kontak pribadi.
       </>,
@@ -227,24 +256,26 @@ const GUIDE_SECTIONS = [
     items: [
       <>
         Ubah nama atau nomor telepon penerima (mendukung awalan <code>0</code>, <code>62</code>,
-        maupun <code>+62</code>), lalu tekan Enter atau klik <strong>Simpan</strong> per baris.
+        maupun <code>+62</code>), centang <strong>Simpan ke Master DT</strong> bila ingin koreksi
+        otomatis berlaku untuk semua tiket dengan Kode Distributor yang sama dan bertahan saat
+        unggah Excel baru, lalu tekan Enter atau klik <strong>Simpan</strong>.
       </>,
       <>
-        Perubahan nama dan nomor langsung dipakai oleh tombol <strong>Call</strong>,{' '}
-        <strong>Kirim WA</strong>, dan <strong>Reminder WA</strong>, serta ikut tersinkron saat
-        berkolaborasi di Tim Cloud.
+        Perubahan nama dan nomor (termasuk dari <strong>Master Kontak per Kode Distributor</strong>)
+        langsung dipakai oleh tombol <strong>Call</strong>, <strong>Kirim WA</strong>, dan{' '}
+        <strong>Reminder WA</strong>, serta ikut tersinkron saat berkolaborasi di Tim Cloud.
       </>,
       <>
         <strong>Export &amp; Import Koreksi Massal (Excel/CSV)</strong>: unduh daftar seluruh kontak
         atau hanya baris <strong>nomor bermasalah</strong> lewat <strong>Export Kontak (.xlsx)</strong>{' '}
-        / <strong>Export Bermasalah</strong>, perbaiki nama &amp; nomor di Excel berdasarkan{' '}
-        <strong>Ticket No</strong>, lalu unggah kembali lewat{' '}
-        <strong>Import Koreksi (Excel/CSV)</strong> agar seluruh baris valid langsung diperbarui dan
-        tersinkron ke Tim Cloud.
+        / <strong>Export Bermasalah</strong> (lengkap dengan kolom <em>Sumber Nomor</em>), perbaiki
+        nama &amp; nomor di Excel berdasarkan <strong>Ticket No</strong>, lalu unggah kembali lewat{' '}
+        <strong>Import Koreksi (Excel/CSV)</strong> dengan opsi simpan otomatis ke Master DT.
       </>,
       <>
-        Tombol <strong>Data asli</strong> (atau <strong>Reset Semua</strong>) mengembalikan nama dan
-        nomor sesuai isi file sumber tanpa mengubah file Excel asli Anda.
+        Kelola daftar <strong>Master Kontak per Kode Distributor</strong> langsung dari panel khusus
+        di tab ini, atau gunakan tombol <strong>Data asli</strong> / <strong>Reset Semua</strong>{' '}
+        untuk mengembalikan kontak sesuai isi file sumber.
       </>,
     ],
   },
@@ -254,9 +285,15 @@ const GUIDE_SECTIONS = [
     icon: Download,
     items: [
       <>
-        <strong>Export Excel</strong> menghasilkan workbook berisi sheet <strong>Ringkasan</strong>{' '}
-        (mengikuti periode grafik aktif) dan sheet <strong>Evaluasi CSAT</strong> lengkap dengan
-        seluruh tiket, status, catatan, nomor penerima, kanal kirim, serta jawaban form yang cocok.
+        <strong>Export Excel</strong> menghasilkan workbook berisi 3 sheet: <strong>Ringkasan</strong>{' '}
+        (mengikuti periode grafik aktif), <strong>Evaluasi CSAT</strong> (lengkap dengan status,
+        catatan, nomor penerima, kanal kirim, PIC penanggung jawab, eskalasi L2, opt-out, serta
+        jawaban form yang cocok), dan <strong>Log Aktivitas Tim</strong>.
+      </>,
+      <>
+        <strong>Export Audit Log</strong> pada toolbar tabel tiket maupun menu <strong>Data</strong>{' '}
+        menghasilkan file Excel terpisah yang merangkum seluruh jejak waktu, nama pelaku, jenis
+        aktivitas, eskalasi, penugasan PIC, dan perubahan status untuk keperluan audit Leader.
       </>,
     ],
   },

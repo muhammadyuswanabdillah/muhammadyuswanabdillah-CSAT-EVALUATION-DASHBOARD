@@ -12,6 +12,7 @@ import {
   normalizeRespSheetUrl,
 } from '../data/defaults';
 import type {
+  ClientContactOverride,
   CsatStats,
   DateRange,
   EmailTemplateSettings,
@@ -20,8 +21,12 @@ import type {
   RespColMap,
   SortKey,
   TemplateRatings,
+  TicketActivityEntry,
+  TicketEscalation,
+  TicketOptOut,
   TicketRow,
   TicketStatus,
+  UploadMergeAnalysis,
 } from '../types/csat';
 
 export function readJSON<T = Record<string, unknown>>(key: string): T {
@@ -108,12 +113,51 @@ export function statusOf(
   return statuses[k] || (sent[k] ? 'Dikirim' : 'Belum');
 }
 
-export function nameOf(r: TicketRow, names: Record<string, string>): string {
-  return names[r['Ticket No']] || niceName(r['Request For Name']);
+export function normalizeClientCodeKey(code: unknown): string {
+  return String(code == null ? '' : code)
+    .trim()
+    .toUpperCase();
 }
 
-export function phoneOf(r: TicketRow, phones: Record<string, string>): string {
-  return phones[r['Ticket No']] || normPhone(r['Client Employee Phone Number']);
+export function nameOf(
+  r: TicketRow,
+  names: Record<string, string>,
+  clientContacts?: Record<string, ClientContactOverride>
+): string {
+  const ticketName = names[r['Ticket No']];
+  if (ticketName) return ticketName;
+  const codeKey = normalizeClientCodeKey(r['Client Code']);
+  const masterName = codeKey ? clientContacts?.[codeKey]?.name : undefined;
+  if (masterName) return masterName;
+  return niceName(r['Request For Name']);
+}
+
+export function phoneOf(
+  r: TicketRow,
+  phones: Record<string, string>,
+  clientContacts?: Record<string, ClientContactOverride>
+): string {
+  const ticketPhone = phones[r['Ticket No']];
+  if (ticketPhone) return ticketPhone;
+  const codeKey = normalizeClientCodeKey(r['Client Code']);
+  const masterPhone = codeKey ? clientContacts?.[codeKey]?.phone : undefined;
+  if (masterPhone) return masterPhone;
+  return normPhone(r['Client Employee Phone Number']);
+}
+
+export function getContactOverrideSource(
+  r: TicketRow,
+  phones: Record<string, string>,
+  names: Record<string, string>,
+  clientContacts?: Record<string, ClientContactOverride>
+): 'ticket' | 'master' | 'file' {
+  const k = r['Ticket No'];
+  if (phones[k] || names[k]) return 'ticket';
+  const codeKey = normalizeClientCodeKey(r['Client Code']);
+  if (codeKey && (clientContacts?.[codeKey]?.phone || clientContacts?.[codeKey]?.name)) {
+    return 'master';
+  }
+  return 'file';
 }
 
 export function emailsOf(r: TicketRow): string[] {
@@ -122,8 +166,12 @@ export function emailsOf(r: TicketRow): string[] {
     .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
 }
 
-export function canEmail(r: TicketRow, phones: Record<string, string>): boolean {
-  return !validPhone(phoneOf(r, phones)) && emailsOf(r).length > 0;
+export function canEmail(
+  r: TicketRow,
+  phones: Record<string, string>,
+  clientContacts?: Record<string, ClientContactOverride>
+): boolean {
+  return !validPhone(phoneOf(r, phones, clientContacts)) && emailsOf(r).length > 0;
 }
 
 export function ageDays(
@@ -146,8 +194,10 @@ export function needFu(
   r: TicketRow,
   statuses: Record<string, TicketStatus>,
   sent: Record<string, string>,
-  fuDaysThreshold: number
+  fuDaysThreshold: number,
+  optOuts?: Record<string, TicketOptOut>
 ): boolean {
+  if (optOuts?.[r['Ticket No']]) return false;
   const a = ageDays(r, statuses, sent);
   return a !== null && a >= Math.max(1, fuDaysThreshold || 2);
 }
@@ -350,11 +400,16 @@ export function msgValues(
   names: Record<string, string>,
   truncateCase: boolean,
   maxCaseLen: number,
-  extra?: { sentAt?: string; ageDays?: number | null; formUrl?: string }
+  extra?: {
+    sentAt?: string;
+    ageDays?: number | null;
+    formUrl?: string;
+    clientContacts?: Record<string, ClientContactOverride>;
+  }
 ): Record<string, string> {
   return {
     salam: greeting(),
-    nama: nameOf(r, names),
+    nama: nameOf(r, names, extra?.clientContacts),
     tiket: r['Ticket No'],
     dt_code: r['Client Code'],
     dt_name: r['Client Name'],
@@ -377,7 +432,12 @@ export function fillTemplate(
   names: Record<string, string>,
   truncateCase: boolean,
   maxCaseLen: number,
-  extra?: { sentAt?: string; ageDays?: number | null; formUrl?: string }
+  extra?: {
+    sentAt?: string;
+    ageDays?: number | null;
+    formUrl?: string;
+    clientContacts?: Record<string, ClientContactOverride>;
+  }
 ): string {
   const v = msgValues(r, names, truncateCase, maxCaseLen, extra);
   return tpl.replace(/\{(\w+)\}/g, (m, k) =>
@@ -392,14 +452,21 @@ export function buildMessage(
   names: Record<string, string>,
   truncateCase: boolean,
   maxCaseLen: number,
-  extra?: { sentAt?: string; ageDays?: number | null; formUrl?: string },
-  formUrl?: string
+  extra?: {
+    sentAt?: string;
+    ageDays?: number | null;
+    formUrl?: string;
+    clientContacts?: Record<string, ClientContactOverride>;
+  },
+  formUrl?: string,
+  clientContacts?: Record<string, ClientContactOverride>
 ): string {
   const g = groupOf(r, tplR);
   const tpl = g === 'all' ? template : tplR[g];
   return fillTemplate(tpl, r, names, truncateCase, maxCaseLen, {
     ...extra,
     ...(formUrl ? { formUrl } : {}),
+    ...(clientContacts ? { clientContacts } : {}),
   });
 }
 
@@ -411,7 +478,8 @@ export function buildFollowupMessage(
   maxCaseLen: number,
   sent: Record<string, string>,
   statuses: Record<string, TicketStatus>,
-  formUrl?: string
+  formUrl?: string,
+  clientContacts?: Record<string, ClientContactOverride>
 ): string {
   const k = r['Ticket No'];
   const tpl = tplFollowup.trim() ? tplFollowup : DEFAULT_FOLLOWUP_TEMPLATE;
@@ -419,6 +487,7 @@ export function buildFollowupMessage(
     sentAt: sent[k] || 'sebelumnya',
     ageDays: ageDays(r, statuses, sent),
     formUrl,
+    clientContacts,
   });
 }
 
@@ -430,7 +499,8 @@ export function buildReminderMessage(
   maxCaseLen: number,
   sent: Record<string, string>,
   statuses: Record<string, TicketStatus>,
-  formUrl?: string
+  formUrl?: string,
+  clientContacts?: Record<string, ClientContactOverride>
 ): string {
   const k = r['Ticket No'];
   const tpl = tplReminder.trim() ? tplReminder : DEFAULT_REMINDER_TEMPLATE;
@@ -438,6 +508,7 @@ export function buildReminderMessage(
     sentAt: sent[k] || 'sebelumnya',
     ageDays: ageDays(r, statuses, sent),
     formUrl,
+    clientContacts,
   });
 }
 
@@ -449,13 +520,15 @@ export function buildEmailParts(
   maxCaseLen: number,
   sent: Record<string, string>,
   statuses: Record<string, TicketStatus>,
-  formUrl?: string
+  formUrl?: string,
+  clientContacts?: Record<string, ClientContactOverride>
 ): { subject: string; body: string } {
   const k = r['Ticket No'];
   const extra = {
     sentAt: sent[k] || 'sebelumnya',
     ageDays: ageDays(r, statuses, sent),
     formUrl,
+    clientContacts,
   };
   const subjTpl = emailTpl.subject.trim() ? emailTpl.subject : DEFAULT_EMAIL_SUBJECT;
   const bodyTpl = emailTpl.body.trim() ? emailTpl.body : DEFAULT_EMAIL_BODY;
@@ -481,6 +554,11 @@ export function filterAndSortTickets(params: {
   statuses: Record<string, TicketStatus>;
   sent: Record<string, string>;
   followUpDue?: Record<string, string>;
+  clientContacts?: Record<string, ClientContactOverride>;
+  assignees?: Record<string, string>;
+  currentActorName?: string;
+  escalations?: Record<string, TicketEscalation>;
+  optOuts?: Record<string, TicketOptOut>;
   fuDaysThreshold: number;
   slaHoursThreshold?: number;
   slaWorkingHoursOnly?: boolean;
@@ -501,6 +579,11 @@ export function filterAndSortTickets(params: {
     statuses,
     sent,
     followUpDue = {},
+    clientContacts = {},
+    assignees = {},
+    currentActorName = '',
+    escalations = {},
+    optOuts = {},
     fuDaysThreshold,
     slaHoursThreshold = 24,
     slaWorkingHoursOnly = true,
@@ -510,21 +593,26 @@ export function filterAndSortTickets(params: {
   const toD = fromIso(dateTo);
   const hasValidRange = !(fromD && toD && fromD > toD);
   const endBound = toD ? new Date(toD.getFullYear(), toD.getMonth(), toD.getDate() + 1) : null;
+  const actorLower = currentActorName.trim().toLowerCase();
 
   const list = rows
     .map((r, i) => ({ r, i }))
     .filter(({ r }) => {
+      const k = r['Ticket No'];
       if (q) {
         const hay = [
           r['Request For Name'],
-          nameOf(r, names),
+          nameOf(r, names, clientContacts),
           r['Ticket No'],
           r['Client Code'],
           r['Client Name'],
           r['Resolver'],
           r['Client Employee Phone Number'],
-          phoneOf(r, phones),
-          notes[r['Ticket No']] || '',
+          phoneOf(r, phones, clientContacts),
+          notes[k] || '',
+          assignees[k] || '',
+          escalations[k]?.l2Ticket || '',
+          optOuts[k]?.reason || '',
         ]
           .join(' ')
           .toLowerCase();
@@ -546,16 +634,35 @@ export function filterAndSortTickets(params: {
       }
       if (selectedStatuses.length > 0) {
         const st = statusOf(r, statuses, sent);
-        const k = r['Ticket No'];
         const ok = selectedStatuses.some((v) => {
-          if (v === '__fu') return needFu(r, statuses, sent, fuDaysThreshold);
-          if (v === '__ph') return !validPhone(phoneOf(r, phones));
+          if (v === '__fu') return needFu(r, statuses, sent, fuDaysThreshold, optOuts);
+          if (v === '__ph') return !validPhone(phoneOf(r, phones, clientContacts));
           if (v === '__sla') {
-            return getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly)
-              .breached;
+            return (
+              !optOuts[k] &&
+              getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly).breached
+            );
           }
           if (v === '__due_today') {
-            return st !== 'Selesai' && Boolean(parseFollowUpDueStatus(followUpDue[k])?.isDueOrOverdue);
+            return (
+              !optOuts[k] &&
+              st !== 'Selesai' &&
+              Boolean(parseFollowUpDueStatus(followUpDue[k])?.isDueOrOverdue)
+            );
+          }
+          if (v === '__mine') {
+            return Boolean(
+              actorLower && String(assignees[k] || '').trim().toLowerCase() === actorLower
+            );
+          }
+          if (v === '__unassigned') {
+            return !String(assignees[k] || '').trim();
+          }
+          if (v === '__escalated') {
+            return Boolean(escalations[k] && !escalations[k].resolved);
+          }
+          if (v === '__optout') {
+            return Boolean(optOuts[k]);
           }
           return st === v;
         });
@@ -576,7 +683,7 @@ export function filterAndSortTickets(params: {
       return mo == null ? 0 : new Date(+m[3], mo, +m[1], +(m[4] || 0), +(m[5] || 0)).valueOf();
     }
     if (sortKey === 'dt') return String(r['Client Code'] || '');
-    if (sortKey === 'req') return nameOf(r, names);
+    if (sortKey === 'req') return nameOf(r, names, clientContacts);
     if (sortKey === 'agent') return String(r['Resolver'] || '');
     if (sortKey === 'rating') return ratingOf(r);
     return STATUSES.indexOf(statusOf(r, statuses, sent));
@@ -616,6 +723,10 @@ export function describeActiveTicketFilters(
       __ph: 'Nomor bermasalah',
       __sla: 'Lewat SLA',
       __due_today: 'Jatuh Tempo Hari Ini',
+      __mine: 'Tiket Saya',
+      __unassigned: 'Belum Diklaim',
+      __escalated: 'Dieskalasi L2',
+      __optout: 'Opt-Out',
     };
     labels.push(`Status: ${selectedStatuses.map((s) => map[s] || s).join(', ')}`);
   }
@@ -1231,6 +1342,8 @@ export interface DailyDigestParams {
   statuses: Record<string, TicketStatus>;
   sent: Record<string, string>;
   followUpDue?: Record<string, string>;
+  escalations?: Record<string, TicketEscalation>;
+  optOuts?: Record<string, TicketOptOut>;
   resp: FormResponse[];
   respMap: RespColMap;
   target: number;
@@ -1246,6 +1359,8 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
     statuses,
     sent,
     followUpDue = {},
+    escalations = {},
+    optOuts = {},
     resp,
     respMap,
     target,
@@ -1275,6 +1390,8 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
   let slaBreachCount = 0;
   let dueTodayCount = 0;
   let formFilledCount = 0;
+  let activeEscalationCount = 0;
+  let optOutCount = 0;
 
   const topicMap = new Map<string, number>();
   const urgentList: Array<{
@@ -1292,17 +1409,21 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
     const st = statusOf(r, statuses, sent);
     counts[st] = (counts[st] || 0) + 1;
 
+    const isOptOut = Boolean(optOuts[k]);
+    if (isOptOut) optOutCount += 1;
+    if (escalations[k] && !escalations[k].resolved) activeEscalationCount += 1;
+
     const n = ratingOf(r);
     if (n !== null && n <= 2) lowCount += 1;
-    if (needFu(r, statuses, sent, fuDaysThreshold)) needFuCount += 1;
-    if (st !== 'Selesai' && parseFollowUpDueStatus(followUpDue[k])?.isDueOrOverdue) {
+    if (needFu(r, statuses, sent, fuDaysThreshold, optOuts)) needFuCount += 1;
+    if (!isOptOut && st !== 'Selesai' && parseFollowUpDueStatus(followUpDue[k])?.isDueOrOverdue) {
       dueTodayCount += 1;
     }
 
     const sla = getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly);
-    if (sla.breached) slaBreachCount += 1;
+    if (!isOptOut && sla.breached) slaBreachCount += 1;
 
-    if (resp.length > 0 && findMatches(r, resp, respMap).length > 0) {
+    if (resp.length > 0 && findMatches(r, resp, respMap, rows).length > 0) {
       formFilledCount += 1;
     }
 
@@ -1313,7 +1434,7 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
       });
     }
 
-    if (st === 'Belum' || st === 'Dikirim') {
+    if (!isOptOut && (st === 'Belum' || st === 'Dikirim')) {
       if (sla.breached || (n !== null && n <= 2)) {
         urgentList.push({
           ticketNo: r['Ticket No'],
@@ -1360,6 +1481,8 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
     `• Perlu Follow-up (>${fuDaysThreshold} hr): ${needFuCount} tiket`,
     ...(dueTodayCount > 0 ? [`• Jadwal Follow-up Jatuh Tempo: ${dueTodayCount} tiket`] : []),
     `• Lewat SLA (>${slaHoursThreshold} jam${slaWorkingHoursOnly ? ' kerja' : ''}): ${slaBreachCount} tiket`,
+    ...(activeEscalationCount > 0 ? [`• Dieskalasi L2/Supervisor (Aktif): ${activeEscalationCount} kasus`] : []),
+    ...(optOutCount > 0 ? [`• Opt-Out / Jangan Hubungi: ${optOutCount} tiket`] : []),
     `• Sudah Isi Google Form: ${resp.length ? `${formFilledCount} tiket` : 'Belum dimuat'}`,
   ];
 
@@ -1399,6 +1522,11 @@ export function getBackupKeys(): string[] {
     STORAGE_KEYS.VIA,
     STORAGE_KEYS.PHONE,
     STORAGE_KEYS.NAME,
+    STORAGE_KEYS.CLIENT_CONTACTS,
+    STORAGE_KEYS.ASSIGNEE,
+    STORAGE_KEYS.PIC_NAME,
+    STORAGE_KEYS.ESCALATIONS,
+    STORAGE_KEYS.OPTOUTS,
     STORAGE_KEYS.THEME,
     STORAGE_KEYS.BANNER,
     STORAGE_KEYS.GITHUB_BANNERS,
@@ -1457,6 +1585,18 @@ export function applyBackup(text: string): void {
       if (w.via) items[STORAGE_KEYS.VIA] = JSON.stringify(w.via);
       if (w.phones) items[STORAGE_KEYS.PHONE] = JSON.stringify(w.phones);
       if (w.names) items[STORAGE_KEYS.NAME] = JSON.stringify(w.names);
+      if (w.clientContacts && typeof w.clientContacts === 'object') {
+        items[STORAGE_KEYS.CLIENT_CONTACTS] = JSON.stringify(w.clientContacts);
+      }
+      if (w.assignees && typeof w.assignees === 'object') {
+        items[STORAGE_KEYS.ASSIGNEE] = JSON.stringify(w.assignees);
+      }
+      if (w.escalations && typeof w.escalations === 'object') {
+        items[STORAGE_KEYS.ESCALATIONS] = JSON.stringify(w.escalations);
+      }
+      if (w.optOuts && typeof w.optOuts === 'object') {
+        items[STORAGE_KEYS.OPTOUTS] = JSON.stringify(w.optOuts);
+      }
       if (typeof w.template === 'string') items[STORAGE_KEYS.TPL] = w.template;
       if (w.tplR) items[STORAGE_KEYS.TPL_R] = JSON.stringify(w.tplR);
       if (typeof w.tplFollowup === 'string') items[STORAGE_KEYS.TPL_FU] = w.tplFollowup;
@@ -1508,6 +1648,7 @@ export function applyBackup(text: string): void {
     STORAGE_KEYS.TARGET,
     STORAGE_KEYS.SLA_HOURS,
     STORAGE_KEYS.SLA_WORK_HOURS,
+    STORAGE_KEYS.PIC_NAME,
   ] as string[];
   const keys = getBackupKeys();
   keys.forEach((k) => {
@@ -1562,6 +1703,199 @@ export function getStorageStats(): {
 
 export function formatKB(bytes: number): string {
   return (bytes / 1024).toFixed(bytes > 10240 ? 0 : 1) + ' KB';
+}
+
+export function computeUploadMergeDiff(
+  currentRows: TicketRow[],
+  incomingRows: TicketRow[],
+  fileName: string
+): UploadMergeAnalysis {
+  const existingKeys = new Set(
+    currentRows.map((r) => String(r['Ticket No'] || '').trim().toUpperCase()).filter(Boolean)
+  );
+  const seenIncoming = new Set<string>();
+  const newRows: TicketRow[] = [];
+  let matchedCount = 0;
+  let duplicateIncomingCount = 0;
+
+  incomingRows.forEach((r) => {
+    const k = String(r['Ticket No'] || '').trim().toUpperCase();
+    if (!k) return;
+    if (seenIncoming.has(k)) {
+      duplicateIncomingCount += 1;
+      return;
+    }
+    seenIncoming.add(k);
+    if (existingKeys.has(k)) {
+      matchedCount += 1;
+    } else {
+      newRows.push(r);
+    }
+  });
+
+  const existingOnlyCount = Math.max(0, existingKeys.size - matchedCount);
+  return {
+    fileName,
+    incomingRows,
+    newRows,
+    matchedCount,
+    existingOnlyCount,
+    duplicateIncomingCount,
+  };
+}
+
+export function mergeTicketDatasets(
+  currentRows: TicketRow[],
+  incomingRows: TicketRow[],
+  options: { updateExisting: boolean; prependNew: boolean }
+): TicketRow[] {
+  const incomingByKey = new Map<string, TicketRow>();
+  const newRows: TicketRow[] = [];
+  const existingKeys = new Set(
+    currentRows.map((r) => String(r['Ticket No'] || '').trim().toUpperCase()).filter(Boolean)
+  );
+  const seenIncoming = new Set<string>();
+
+  incomingRows.forEach((r) => {
+    const k = String(r['Ticket No'] || '').trim().toUpperCase();
+    if (!k || seenIncoming.has(k)) return;
+    seenIncoming.add(k);
+    incomingByKey.set(k, r);
+    if (!existingKeys.has(k)) {
+      newRows.push(r);
+    }
+  });
+
+  const baseUpdated = options.updateExisting
+    ? currentRows.map((r) => {
+        const k = String(r['Ticket No'] || '').trim().toUpperCase();
+        const inc = incomingByKey.get(k);
+        return inc ? { ...r, ...inc } : r;
+      })
+    : currentRows.slice();
+
+  const merged = options.prependNew ? [...newRows, ...baseUpdated] : [...baseUpdated, ...newRows];
+  return merged.map((r, idx) => ({ ...r, No: String(idx + 1) }));
+}
+
+const AUDIT_TYPE_LABELS: Record<string, string> = {
+  phone_call: 'Panggilan Telepon',
+  wa_sent: 'WA Terkirim',
+  wa_followup: 'Follow-up WA',
+  wa_reminder: 'Reminder WA',
+  email_sent: 'Email Terkirim',
+  status_changed: 'Ubah Status',
+  note_updated: 'Catatan / Jadwal',
+  bulk_status: 'Status Massal',
+  bulk_note: 'Catatan Massal',
+  assigned: 'Penugasan PIC',
+  escalated: 'Eskalasi L2/Supervisor',
+  optout_changed: 'Status Opt-Out',
+};
+
+function parseActivitySortValue(at: string): number {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})$/.exec(String(at || '').trim());
+  if (!m) return 0;
+  return new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]).getTime();
+}
+
+export function buildAuditTrailRows(params: {
+  rows: TicketRow[];
+  history: Record<string, TicketActivityEntry[]>;
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  via: Record<string, string>;
+  assignees: Record<string, string>;
+  escalations: Record<string, TicketEscalation>;
+  optOuts: Record<string, TicketOptOut>;
+}): string[][] {
+  const { rows, history, statuses, sent, via, assignees, escalations, optOuts } = params;
+  const rowMap = new Map<string, TicketRow>();
+  rows.forEach((r) => rowMap.set(r['Ticket No'], r));
+
+  const header = [
+    'Waktu Aktivitas',
+    'Ticket No',
+    'Kode Distributor',
+    'Nama Distributor',
+    'Agent L1',
+    'PIC Penanggung Jawab',
+    'Jenis Aktivitas',
+    'Pelaku',
+    'Detail Aktivitas',
+    'Status Terkini',
+    'Kanal Kirim',
+    'Status Eskalasi',
+    'Status Opt-Out',
+  ];
+
+  const items: Array<{ sortTs: number; cols: string[] }> = [];
+  const allTicketNos = new Set<string>([
+    ...Object.keys(history),
+    ...Object.keys(assignees),
+    ...Object.keys(escalations),
+    ...Object.keys(optOuts),
+  ]);
+
+  allTicketNos.forEach((ticketNo) => {
+    const r = rowMap.get(ticketNo);
+    const entries = history[ticketNo] || [];
+    const curStatus = r ? statusOf(r, statuses, sent) : statuses[ticketNo] || (sent[ticketNo] ? 'Dikirim' : 'Belum');
+    const channel = via[ticketNo] ? 'Email' : sent[ticketNo] ? 'WA' : '';
+    const esc = escalations[ticketNo];
+    const escLabel = esc ? `${esc.level}${esc.resolved ? ' (Selesai)' : ' (Aktif)'}` : '';
+    const opt = optOuts[ticketNo];
+    const optLabel = opt ? `Opt-Out: ${opt.reason}` : '';
+    const pic = assignees[ticketNo] || '';
+    const clientCode = r?.['Client Code'] || '';
+    const clientName = r?.['Client Name'] || '';
+    const agent = r?.['Resolver'] || '';
+
+    if (entries.length > 0) {
+      entries.forEach((e) => {
+        items.push({
+          sortTs: parseActivitySortValue(e.at),
+          cols: [
+            e.at || '',
+            ticketNo,
+            clientCode,
+            clientName,
+            agent,
+            pic,
+            AUDIT_TYPE_LABELS[e.type] || e.type,
+            e.actorName || pic || '',
+            e.detail || '',
+            curStatus,
+            channel,
+            escLabel,
+            optLabel,
+          ],
+        });
+      });
+    } else if (pic || esc || opt) {
+      items.push({
+        sortTs: 0,
+        cols: [
+          esc?.escalatedAt || opt?.markedAt || sent[ticketNo] || '',
+          ticketNo,
+          clientCode,
+          clientName,
+          agent,
+          pic,
+          'Status Operasional',
+          esc?.escalatedBy || opt?.markedBy || pic || '',
+          [pic ? `PIC: ${pic}` : '', escLabel, optLabel].filter(Boolean).join(' · '),
+          curStatus,
+          channel,
+          escLabel,
+          optLabel,
+        ],
+      });
+    }
+  });
+
+  items.sort((a, b) => b.sortTs - a.sortTs);
+  return [header, ...items.map((x) => x.cols)];
 }
 
 export { DEFAULT_TEMPLATE };

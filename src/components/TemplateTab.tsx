@@ -25,6 +25,7 @@ import {
   normalizeFormUrl,
 } from '../data/defaults';
 import type {
+  ClientContactOverride,
   EmailTemplateSettings,
   TemplateGroup,
   TemplateRatings,
@@ -43,6 +44,7 @@ import {
 interface TemplateTabProps {
   rows: TicketRow[];
   names: Record<string, string>;
+  clientContacts?: Record<string, ClientContactOverride>;
   statuses: Record<string, TicketStatus>;
   sent: Record<string, string>;
   template: string;
@@ -61,6 +63,7 @@ interface TemplateTabProps {
 export const TemplateTab: React.FC<TemplateTabProps> = ({
   rows,
   names,
+  clientContacts,
   statuses,
   sent,
   template,
@@ -117,14 +120,15 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
   const sampleRow = rows[sampleIdx];
 
   const sampleExtra = useMemo(() => {
-    if (!sampleRow) return { sentAt: 'sebelumnya', ageDays: 0, formUrl };
+    if (!sampleRow) return { sentAt: 'sebelumnya', ageDays: 0, formUrl, clientContacts };
     const k = sampleRow['Ticket No'];
     return {
       sentAt: sent[k] || '10/11 09:30',
       ageDays: ageDays(sampleRow, statuses, sent) ?? 2,
       formUrl,
+      clientContacts,
     };
-  }, [sampleRow, sent, statuses, formUrl]);
+  }, [sampleRow, sent, statuses, formUrl, clientContacts]);
 
   const unknownVars = useMemo(() => {
     if (!rows[0]) return [];
@@ -575,7 +579,7 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
           >
             {rows.map((r, i) => (
               <option key={r['Ticket No']} value={i}>
-                {r['Ticket No']} – {nameOf(r, names)}
+                {r['Ticket No']} – {nameOf(r, names, clientContacts)}
               </option>
             ))}
           </select>
