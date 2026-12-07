@@ -12,6 +12,9 @@ import {
   Camera,
   Trash2,
   ArrowRightLeft,
+  GitMerge,
+  Clock,
+  Tags,
 } from 'lucide-react';
 import type {
   DateRange,
@@ -19,12 +22,17 @@ import type {
   PeriodPreset,
   PeriodSnapshot,
   RespColMap,
+  TicketActivityEntry,
+  TicketOptOut,
+  TicketRootCause,
   TicketRow,
   TicketStatus,
 } from '../types/csat';
 import {
   buildPeriodSnapshot,
   classifyComplaintTopics,
+  computeChannelFunnelStats,
+  computeRootCausePareto,
   escHtml,
   fmtAvg,
   fmtDate,
@@ -50,9 +58,14 @@ interface ChartsTabProps {
   respMap: RespColMap;
   statuses: Record<string, TicketStatus>;
   sent: Record<string, string>;
+  via?: Record<string, string>;
   notes: Record<string, string>;
+  history?: Record<string, TicketActivityEntry[]>;
+  optOuts?: Record<string, TicketOptOut>;
+  rootCauses?: Record<string, TicketRootCause>;
   slaHoursThreshold?: number;
   slaWorkingHoursOnly?: boolean;
+  slaHolidays?: string[];
   target: number;
   onChangeTarget: (t: number) => void;
   preset: PeriodPreset;
@@ -75,9 +88,14 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
   respMap,
   statuses,
   sent,
+  via = {},
   notes,
+  history = {},
+  optOuts = {},
+  rootCauses = {},
   slaHoursThreshold = 24,
   slaWorkingHoursOnly = true,
+  slaHolidays = [],
   target,
   onChangeTarget,
   preset,
@@ -167,7 +185,8 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
           else if (st === 'Selesai') done++;
           else inProgress++;
           if (
-            getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly).breached
+            getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly, slaHolidays)
+              .breached
           ) {
             slaBreached++;
           }
@@ -177,7 +196,27 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
         const contactedPct = s.tot > 0 ? Math.round((contacted / s.tot) * 100) : 0;
         return { agent, s, pending, inProgress, done, contacted, slaBreached, donePct, contactedPct };
       });
-  }, [base, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly]);
+  }, [base, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly, slaHolidays]);
+
+  const channelFunnel = useMemo(
+    () =>
+      computeChannelFunnelStats({
+        rows: base,
+        statuses,
+        sent,
+        via,
+        history,
+        resp,
+        respMap,
+        optOuts,
+      }),
+    [base, statuses, sent, via, history, resp, respMap, optOuts]
+  );
+
+  const rootCausePareto = useMemo(
+    () => computeRootCausePareto(base, rootCauses),
+    [base, rootCauses]
+  );
 
   const currentSnapshotPreview = useMemo(
     () =>
@@ -192,8 +231,20 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
         respMap,
         slaHoursThreshold,
         slaWorkingHoursOnly,
+        slaHolidays,
       }),
-    [rows, sourceName, period, statuses, sent, resp, respMap, slaHoursThreshold, slaWorkingHoursOnly]
+    [
+      rows,
+      sourceName,
+      period,
+      statuses,
+      sent,
+      resp,
+      respMap,
+      slaHoursThreshold,
+      slaWorkingHoursOnly,
+      slaHolidays,
+    ]
   );
 
   const effectiveBaselineId =
@@ -1206,6 +1257,201 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
         </div>
       </div>
 
+      {/* Channel Funnel, Turnaround Speed & Root Cause Pareto (v3.0) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Funnel Konversi & Kecepatan Tindak Lanjut */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <GitMerge className="h-4 w-4 text-[var(--accent)]" />
+                <h3 className="text-sm font-bold text-[var(--text)]">
+                  Funnel Tindak Lanjut &amp; Konversi Kanal
+                </h3>
+              </div>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Efektivitas saluran (WhatsApp, Reminder, Telepon, Email) dan rata-rata waktu respon.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 font-mono-num">
+                <Clock className="h-3 w-3 text-[var(--accent)]" />
+                Kontak ke-1:{' '}
+                <strong className="text-[var(--text)]">
+                  {channelFunnel.avgFirstContactHours !== null
+                    ? `${channelFunnel.avgFirstContactHours} jam`
+                    : '–'}
+                </strong>
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 font-mono-num">
+                Isi Form:{' '}
+                <strong className="text-[var(--success)]">
+                  {channelFunnel.avgFormResponseHours !== null
+                    ? `${channelFunnel.avgFormResponseHours} jam`
+                    : '–'}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {[
+              {
+                label: 'Tiket Aktif (Non Opt-Out)',
+                count: channelFunnel.totalTickets,
+                pct: channelFunnel.totalTickets > 0 ? 100 : 0,
+                color: 'bg-slate-400',
+              },
+              {
+                label: 'Sudah Dihubungi (WA / Telp / Email)',
+                count: channelFunnel.contactedTickets,
+                pct: channelFunnel.contactRatePct,
+                color: 'bg-[var(--accent)]',
+              },
+              {
+                label: 'Direspons / Isi Google Form',
+                count: channelFunnel.respondedTickets,
+                pct: channelFunnel.responseRatePct,
+                color: 'bg-[var(--warning)]',
+              },
+              {
+                label: 'Selesai Tuntas (Selesai)',
+                count: channelFunnel.resolvedTickets,
+                pct: channelFunnel.resolveRatePct,
+                color: 'bg-[var(--success)]',
+              },
+            ].map((stage) => (
+              <div
+                key={stage.label}
+                className="grid grid-cols-[minmax(0,185px)_1fr_80px] items-center gap-2.5 text-xs"
+              >
+                <span className="truncate font-medium text-[var(--text)]">{stage.label}</span>
+                <div className="h-3 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                  <div
+                    className={`h-full rounded-full transition-all ${stage.color}`}
+                    style={{ width: `${stage.pct}%` }}
+                  />
+                </div>
+                <span className="text-right font-mono-num text-[11px] text-[var(--text)] whitespace-nowrap">
+                  <strong>{stage.count}</strong> · {stage.pct}%
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="overflow-hidden rounded-lg border border-[var(--border)]">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                  <th className="px-3 py-2">Kanal Tindak Lanjut</th>
+                  <th className="px-3 py-2 text-right">Dihubungi</th>
+                  <th className="px-3 py-2 text-right">Dibalas/Selesai</th>
+                  <th className="px-3 py-2 text-right">Konversi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {channelFunnel.channels.map((ch) => (
+                  <tr
+                    key={ch.key}
+                    className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-subtle)]"
+                  >
+                    <td className="px-3 py-2 font-medium text-[var(--text)]">{ch.label}</td>
+                    <td className="px-3 py-2 text-right font-mono-num text-[var(--muted)]">
+                      {ch.contactedCount}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono-num font-semibold text-[var(--text)]">
+                      {ch.convertedCount}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono-num font-bold text-[var(--accent)]">
+                      {ch.contactedCount > 0 ? `${ch.conversionRatePct}%` : '–'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Pareto Kategori Masalah Terstruktur & Action Plan */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Tags className="h-4 w-4 text-[var(--accent)]" />
+                <h3 className="text-sm font-bold text-[var(--text)]">
+                  Pareto Kategori Masalah &amp; Action Plan
+                </h3>
+              </div>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Distribusi akar masalah terstruktur beserta status penyelesaian Action Plan internal.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] font-mono-num">
+              <span className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1">
+                Ditandai: <strong>{rootCausePareto.totalTagged}</strong>
+              </span>
+              {rootCausePareto.untaggedLowCount > 0 && (
+                <span className="rounded-md bg-[var(--warning-soft)] px-2 py-1 font-semibold text-[var(--warning)]">
+                  {rootCausePareto.untaggedLowCount} rating ≤ 2 belum ditag
+                </span>
+              )}
+            </div>
+          </div>
+
+          {rootCausePareto.list.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-10 text-center text-xs text-[var(--muted)]">
+              Belum ada tiket yang ditandai Root Cause terstruktur. Buka tab{' '}
+              <strong>Tiket &amp; Kirim WA</strong> lalu klik <strong>+ Tag Root Cause</strong> pada
+              tiket untuk mulai memetakan Pareto keluhan dan Action Plan.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {rootCausePareto.list.map((item) => {
+                const maxCount = rootCausePareto.list[0]?.count || 1;
+                return (
+                  <div key={item.category} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-[var(--text)]">{item.category}</span>
+                      <div className="flex items-center gap-2 font-mono-num text-[11px]">
+                        <span className="font-bold text-[var(--text)]">
+                          {item.count} tiket ({item.pct}%)
+                        </span>
+                        <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent)]">
+                          Kumulatif {item.cumulativePct}%
+                        </span>
+                      </div>
+                    </div>
+                    <div className="h-2.5 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                      <div
+                        className="h-full rounded-full bg-[var(--accent)] transition-all"
+                        style={{ width: `${Math.round((item.count / maxCount) * 100)}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono-num">
+                      {item.openCount > 0 && (
+                        <span className="text-[var(--danger)]">
+                          Terbuka: {item.openCount}
+                        </span>
+                      )}
+                      {item.inProgressCount > 0 && (
+                        <span className="text-[var(--warning)]">
+                          Perbaikan: {item.inProgressCount}
+                        </span>
+                      )}
+                      {item.doneCount > 0 && (
+                        <span className="text-[var(--success)]">
+                          Selesai: {item.doneCount}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* Month-over-Month Snapshot & Comparison */}
       <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1245,6 +1491,7 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
                   respMap,
                   slaHoursThreshold,
                   slaWorkingHoursOnly,
+                  slaHolidays,
                 });
                 onSavePeriodSnapshot(snap);
                 setSnapshotLabelInput('');

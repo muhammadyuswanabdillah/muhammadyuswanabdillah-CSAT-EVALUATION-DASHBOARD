@@ -6,24 +6,32 @@ import {
   DEFAULT_TEMPLATE,
   FORM_URL,
   GROUP_LABELS,
+  ROOT_CAUSE_CATEGORIES,
   STATUSES,
   STORAGE_KEYS,
   normalizeFormUrl,
   normalizeRespSheetUrl,
 } from '../data/defaults';
 import type {
+  ChannelConversionRow,
+  ChannelFunnelStats,
   ClientContactOverride,
   CsatStats,
   DateRange,
+  DistributorHealthRow,
   EmailTemplateSettings,
+  FollowUpDueAlerts,
+  FollowUpDueItem,
   FormResponse,
   PeriodSnapshot,
   RespColMap,
+  RootCauseParetoRow,
   SortKey,
   TemplateRatings,
   TicketActivityEntry,
   TicketEscalation,
   TicketOptOut,
+  TicketRootCause,
   TicketRow,
   TicketStatus,
   UploadMergeAnalysis,
@@ -226,7 +234,28 @@ function getNowWibPseudoUtcMs(): number {
   );
 }
 
-function calcWorkingHoursMsWib(startWibMs: number, endWibMs: number): number {
+function toHolidaySet(holidays?: string[] | Set<string>): Set<string> | null {
+  if (!holidays) return null;
+  if (holidays instanceof Set) return holidays.size > 0 ? holidays : null;
+  const set = new Set<string>();
+  holidays.forEach((h) => {
+    const clean = String(h || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) set.add(clean);
+  });
+  return set.size > 0 ? set : null;
+}
+
+function dayIdxToIsoDate(dayIdx: number): string {
+  const d = new Date(dayIdx * DAY_MS);
+  const pad = (v: number) => String(v).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+}
+
+function calcWorkingHoursMsWib(
+  startWibMs: number,
+  endWibMs: number,
+  holidaySet: Set<string> | null = null
+): number {
   if (endWibMs <= startWibMs) return 0;
   const startDay = Math.floor(startWibMs / DAY_MS);
   const endDay = Math.floor(endWibMs / DAY_MS);
@@ -236,6 +265,7 @@ function calcWorkingHoursMsWib(startWibMs: number, endWibMs: number): number {
     const dayStartMs = dayIdx * DAY_MS;
     const dow = new Date(dayStartMs).getUTCDay(); // 0 = Sun, 1..6 = Mon..Sat
     if (dow === 0) return;
+    if (holidaySet && holidaySet.has(dayIdxToIsoDate(dayIdx))) return;
     const workStart = dayStartMs + 8 * HOUR_MS;
     const workEnd = dayStartMs + 20 * HOUR_MS;
     const overlapStart = Math.max(startWibMs, workStart);
@@ -245,15 +275,21 @@ function calcWorkingHoursMsWib(startWibMs: number, endWibMs: number): number {
     }
   };
 
-  addDayOverlap(startDay);
-  if (endDay > startDay) {
-    const fullMidDays = endDay - startDay - 1;
-    const fullWeeks = fullMidDays >= 7 ? Math.floor(fullMidDays / 7) : 0;
-    if (fullWeeks > 0) {
-      totalMs += fullWeeks * 6 * 12 * HOUR_MS;
+  if (!holidaySet || holidaySet.size === 0) {
+    addDayOverlap(startDay);
+    if (endDay > startDay) {
+      const fullMidDays = endDay - startDay - 1;
+      const fullWeeks = fullMidDays >= 7 ? Math.floor(fullMidDays / 7) : 0;
+      if (fullWeeks > 0) {
+        totalMs += fullWeeks * 6 * 12 * HOUR_MS;
+      }
+      const resumeDay = startDay + 1 + fullWeeks * 7;
+      for (let dayIdx = resumeDay; dayIdx <= endDay; dayIdx++) {
+        addDayOverlap(dayIdx);
+      }
     }
-    const resumeDay = startDay + 1 + fullWeeks * 7;
-    for (let dayIdx = resumeDay; dayIdx <= endDay; dayIdx++) {
+  } else {
+    for (let dayIdx = startDay; dayIdx <= endDay; dayIdx++) {
       addDayOverlap(dayIdx);
     }
   }
@@ -265,7 +301,8 @@ export function getTicketSlaInfo(
   statuses: Record<string, TicketStatus>,
   sent: Record<string, string>,
   slaHoursThreshold = 24,
-  workingHoursOnly = true
+  workingHoursOnly = true,
+  holidays?: string[] | Set<string>
 ): TicketSlaInfo {
   const n = ratingOf(r);
   const isLowRating = n !== null && n <= 2;
@@ -289,8 +326,9 @@ export function getTicketSlaInfo(
     refDate.getMinutes()
   );
   const endWibMs = getNowWibPseudoUtcMs();
+  const holidaySet = toHolidaySet(holidays);
   const diffMs = workingHoursOnly
-    ? calcWorkingHoursMsWib(startWibMs, endWibMs)
+    ? calcWorkingHoursMsWib(startWibMs, endWibMs, holidaySet)
     : Math.max(0, endWibMs - startWibMs);
   const elapsedHours = diffMs > 0 ? Math.floor(diffMs / HOUR_MS) : 0;
   const threshold = Math.max(1, slaHoursThreshold || 24);
@@ -559,9 +597,11 @@ export function filterAndSortTickets(params: {
   currentActorName?: string;
   escalations?: Record<string, TicketEscalation>;
   optOuts?: Record<string, TicketOptOut>;
+  rootCauses?: Record<string, TicketRootCause>;
   fuDaysThreshold: number;
   slaHoursThreshold?: number;
   slaWorkingHoursOnly?: boolean;
+  slaHolidays?: string[];
 }): Array<{ r: TicketRow; i: number }> {
   const {
     rows,
@@ -584,9 +624,11 @@ export function filterAndSortTickets(params: {
     currentActorName = '',
     escalations = {},
     optOuts = {},
+    rootCauses = {},
     fuDaysThreshold,
     slaHoursThreshold = 24,
     slaWorkingHoursOnly = true,
+    slaHolidays = [],
   } = params;
   const q = search.trim().toLowerCase();
   const fromD = fromIso(dateFrom);
@@ -594,6 +636,7 @@ export function filterAndSortTickets(params: {
   const hasValidRange = !(fromD && toD && fromD > toD);
   const endBound = toD ? new Date(toD.getFullYear(), toD.getMonth(), toD.getDate() + 1) : null;
   const actorLower = currentActorName.trim().toLowerCase();
+  const holidaySet = toHolidaySet(slaHolidays);
 
   const list = rows
     .map((r, i) => ({ r, i }))
@@ -613,6 +656,8 @@ export function filterAndSortTickets(params: {
           assignees[k] || '',
           escalations[k]?.l2Ticket || '',
           optOuts[k]?.reason || '',
+          rootCauses[k]?.category || '',
+          rootCauses[k]?.actionPlan || '',
         ]
           .join(' ')
           .toLowerCase();
@@ -640,7 +685,14 @@ export function filterAndSortTickets(params: {
           if (v === '__sla') {
             return (
               !optOuts[k] &&
-              getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly).breached
+              getTicketSlaInfo(
+                r,
+                statuses,
+                sent,
+                slaHoursThreshold,
+                slaWorkingHoursOnly,
+                holidaySet || undefined
+              ).breached
             );
           }
           if (v === '__due_today') {
@@ -663,6 +715,9 @@ export function filterAndSortTickets(params: {
           }
           if (v === '__optout') {
             return Boolean(optOuts[k]);
+          }
+          if (v === '__no_root_cause') {
+            return n !== null && n <= 3 && !rootCauses[k];
           }
           return st === v;
         });
@@ -727,6 +782,7 @@ export function describeActiveTicketFilters(
       __unassigned: 'Belum Diklaim',
       __escalated: 'Dieskalasi L2',
       __optout: 'Opt-Out',
+      __no_root_cause: 'Belum Tag Root Cause',
     };
     labels.push(`Status: ${selectedStatuses.map((s) => map[s] || s).join(', ')}`);
   }
@@ -1266,6 +1322,7 @@ export interface BuildSnapshotParams {
   respMap: RespColMap;
   slaHoursThreshold: number;
   slaWorkingHoursOnly: boolean;
+  slaHolidays?: string[];
 }
 
 export function buildPeriodSnapshot(params: BuildSnapshotParams): PeriodSnapshot {
@@ -1280,7 +1337,9 @@ export function buildPeriodSnapshot(params: BuildSnapshotParams): PeriodSnapshot
     respMap,
     slaHoursThreshold,
     slaWorkingHoursOnly,
+    slaHolidays = [],
   } = params;
+  const holidaySet = toHolidaySet(slaHolidays);
   const base = period ? rows.filter((r) => inRange(r, period.a, period.b)) : rows;
   const s = stats(base);
   const lowCount = base.filter((r) => {
@@ -1295,7 +1354,16 @@ export function buildPeriodSnapshot(params: BuildSnapshotParams): PeriodSnapshot
   base.forEach((r) => {
     const st = statusOf(r, statuses, sent);
     if (st === 'Dibalas' || st === 'Selesai') doneCount += 1;
-    if (getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly).breached) {
+    if (
+      getTicketSlaInfo(
+        r,
+        statuses,
+        sent,
+        slaHoursThreshold,
+        slaWorkingHoursOnly,
+        holidaySet || undefined
+      ).breached
+    ) {
       slaBreachCount += 1;
     }
     if (resp.length > 0 && findMatches(r, resp, respMap, rows).length > 0) {
@@ -1350,6 +1418,7 @@ export interface DailyDigestParams {
   fuDaysThreshold: number;
   slaHoursThreshold: number;
   slaWorkingHoursOnly?: boolean;
+  slaHolidays?: string[];
 }
 
 export function buildDailyDigestText(params: DailyDigestParams): string {
@@ -1367,7 +1436,9 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
     fuDaysThreshold,
     slaHoursThreshold,
     slaWorkingHoursOnly = true,
+    slaHolidays = [],
   } = params;
+  const holidaySet = toHolidaySet(slaHolidays);
 
   const now = new Date();
   const dateLabel = now.toLocaleDateString('id-ID', {
@@ -1420,7 +1491,14 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
       dueTodayCount += 1;
     }
 
-    const sla = getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly);
+    const sla = getTicketSlaInfo(
+      r,
+      statuses,
+      sent,
+      slaHoursThreshold,
+      slaWorkingHoursOnly,
+      holidaySet || undefined
+    );
     if (!isOptOut && sla.breached) slaBreachCount += 1;
 
     if (resp.length > 0 && findMatches(r, resp, respMap, rows).length > 0) {
@@ -1527,6 +1605,7 @@ export function getBackupKeys(): string[] {
     STORAGE_KEYS.PIC_NAME,
     STORAGE_KEYS.ESCALATIONS,
     STORAGE_KEYS.OPTOUTS,
+    STORAGE_KEYS.ROOT_CAUSES,
     STORAGE_KEYS.THEME,
     STORAGE_KEYS.BANNER,
     STORAGE_KEYS.GITHUB_BANNERS,
@@ -1535,6 +1614,7 @@ export function getBackupKeys(): string[] {
     STORAGE_KEYS.TARGET,
     STORAGE_KEYS.SLA_HOURS,
     STORAGE_KEYS.SLA_WORK_HOURS,
+    STORAGE_KEYS.SLA_HOLIDAYS,
     STORAGE_KEYS.FU_SCHEDULE,
     STORAGE_KEYS.SNAPSHOTS,
     STORAGE_KEYS.HISTORY,
@@ -1597,6 +1677,9 @@ export function applyBackup(text: string): void {
       if (w.optOuts && typeof w.optOuts === 'object') {
         items[STORAGE_KEYS.OPTOUTS] = JSON.stringify(w.optOuts);
       }
+      if (w.rootCauses && typeof w.rootCauses === 'object') {
+        items[STORAGE_KEYS.ROOT_CAUSES] = JSON.stringify(w.rootCauses);
+      }
       if (typeof w.template === 'string') items[STORAGE_KEYS.TPL] = w.template;
       if (w.tplR) items[STORAGE_KEYS.TPL_R] = JSON.stringify(w.tplR);
       if (typeof w.tplFollowup === 'string') items[STORAGE_KEYS.TPL_FU] = w.tplFollowup;
@@ -1617,6 +1700,9 @@ export function applyBackup(text: string): void {
       if (typeof w.slaHours === 'number') items[STORAGE_KEYS.SLA_HOURS] = String(w.slaHours);
       if (typeof w.slaWorkingHoursOnly === 'boolean') {
         items[STORAGE_KEYS.SLA_WORK_HOURS] = w.slaWorkingHoursOnly ? '1' : '0';
+      }
+      if (Array.isArray(w.slaHolidays)) {
+        items[STORAGE_KEYS.SLA_HOLIDAYS] = JSON.stringify(w.slaHolidays);
       }
       if (w.followUpDue && typeof w.followUpDue === 'object') {
         items[STORAGE_KEYS.FU_SCHEDULE] = JSON.stringify(w.followUpDue);
@@ -1791,6 +1877,7 @@ const AUDIT_TYPE_LABELS: Record<string, string> = {
   assigned: 'Penugasan PIC',
   escalated: 'Eskalasi L2/Supervisor',
   optout_changed: 'Status Opt-Out',
+  root_cause_updated: 'Root Cause & Action Plan',
 };
 
 function parseActivitySortValue(at: string): number {
@@ -1808,8 +1895,19 @@ export function buildAuditTrailRows(params: {
   assignees: Record<string, string>;
   escalations: Record<string, TicketEscalation>;
   optOuts: Record<string, TicketOptOut>;
+  rootCauses?: Record<string, TicketRootCause>;
 }): string[][] {
-  const { rows, history, statuses, sent, via, assignees, escalations, optOuts } = params;
+  const {
+    rows,
+    history,
+    statuses,
+    sent,
+    via,
+    assignees,
+    escalations,
+    optOuts,
+    rootCauses = {},
+  } = params;
   const rowMap = new Map<string, TicketRow>();
   rows.forEach((r) => rowMap.set(r['Ticket No'], r));
 
@@ -1827,6 +1925,8 @@ export function buildAuditTrailRows(params: {
     'Kanal Kirim',
     'Status Eskalasi',
     'Status Opt-Out',
+    'Kategori Masalah (Root Cause)',
+    'Action Plan & Progres',
   ];
 
   const items: Array<{ sortTs: number; cols: string[] }> = [];
@@ -1835,6 +1935,7 @@ export function buildAuditTrailRows(params: {
     ...Object.keys(assignees),
     ...Object.keys(escalations),
     ...Object.keys(optOuts),
+    ...Object.keys(rootCauses),
   ]);
 
   allTicketNos.forEach((ticketNo) => {
@@ -1846,6 +1947,11 @@ export function buildAuditTrailRows(params: {
     const escLabel = esc ? `${esc.level}${esc.resolved ? ' (Selesai)' : ' (Aktif)'}` : '';
     const opt = optOuts[ticketNo];
     const optLabel = opt ? `Opt-Out: ${opt.reason}` : '';
+    const rc = rootCauses[ticketNo];
+    const rcCategory = rc ? rc.category : '';
+    const rcAction = rc
+      ? `[${rc.internalStatus}] ${rc.actionPlan || '(Belum ada action plan)'}`
+      : '';
     const pic = assignees[ticketNo] || '';
     const clientCode = r?.['Client Code'] || '';
     const clientName = r?.['Client Name'] || '';
@@ -1869,26 +1975,32 @@ export function buildAuditTrailRows(params: {
             channel,
             escLabel,
             optLabel,
+            rcCategory,
+            rcAction,
           ],
         });
       });
-    } else if (pic || esc || opt) {
+    } else if (pic || esc || opt || rc) {
       items.push({
         sortTs: 0,
         cols: [
-          esc?.escalatedAt || opt?.markedAt || sent[ticketNo] || '',
+          esc?.escalatedAt || opt?.markedAt || rc?.updatedAt || sent[ticketNo] || '',
           ticketNo,
           clientCode,
           clientName,
           agent,
           pic,
           'Status Operasional',
-          esc?.escalatedBy || opt?.markedBy || pic || '',
-          [pic ? `PIC: ${pic}` : '', escLabel, optLabel].filter(Boolean).join(' · '),
+          esc?.escalatedBy || opt?.markedBy || rc?.updatedBy || pic || '',
+          [pic ? `PIC: ${pic}` : '', escLabel, optLabel, rcCategory ? `Root Cause: ${rcCategory}` : '']
+            .filter(Boolean)
+            .join(' · '),
           curStatus,
           channel,
           escLabel,
           optLabel,
+          rcCategory,
+          rcAction,
         ],
       });
     }
@@ -1896,6 +2008,568 @@ export function buildAuditTrailRows(params: {
 
   items.sort((a, b) => b.sortTs - a.sortTs);
   return [header, ...items.map((x) => x.cols)];
+}
+
+/* ===== v3.0 Operational & Analytics Engines ===== */
+
+export interface AutoDistributeOptions {
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  assignees: Record<string, string>;
+  optOuts: Record<string, TicketOptOut>;
+  pics: string[];
+  onlyUnassigned?: boolean;
+  prioritizeLowAndSla?: boolean;
+  slaHoursThreshold?: number;
+  slaWorkingHoursOnly?: boolean;
+  slaHolidays?: string[];
+}
+
+export interface AutoDistributePlanResult {
+  assignments: Array<{ row: TicketRow; pic: string; prevPic: string }>;
+  perPicAdded: Record<string, number>;
+  perPicAfterTotal: Record<string, number>;
+  eligibleCount: number;
+}
+
+export function autoDistributePicPlan(opts: AutoDistributeOptions): AutoDistributePlanResult {
+  const {
+    rows,
+    statuses,
+    sent,
+    assignees,
+    optOuts,
+    pics,
+    onlyUnassigned = true,
+    prioritizeLowAndSla = true,
+    slaHoursThreshold = 24,
+    slaWorkingHoursOnly = true,
+    slaHolidays = [],
+  } = opts;
+
+  const cleanPics = Array.from(new Set(pics.map((p) => p.trim()).filter(Boolean)));
+  if (cleanPics.length === 0) {
+    return { assignments: [], perPicAdded: {}, perPicAfterTotal: {}, eligibleCount: 0 };
+  }
+
+  const holidaySet = toHolidaySet(slaHolidays);
+  const currentLoad: Record<string, number> = {};
+  cleanPics.forEach((p) => {
+    currentLoad[p] = 0;
+  });
+
+  rows.forEach((r) => {
+    const k = r['Ticket No'];
+    const st = statusOf(r, statuses, sent);
+    const pic = String(assignees[k] || '').trim();
+    if (pic && currentLoad[pic] !== undefined && st !== 'Selesai' && !optOuts[k]) {
+      currentLoad[pic] += 1;
+    }
+  });
+
+  const candidates = rows.filter((r) => {
+    const k = r['Ticket No'];
+    if (optOuts[k]) return false;
+    const st = statusOf(r, statuses, sent);
+    if (st === 'Selesai' || st === 'Dibalas') return false;
+    if (onlyUnassigned && String(assignees[k] || '').trim()) return false;
+    return true;
+  });
+
+  const sortedCandidates = candidates.slice().sort((a, b) => {
+    if (prioritizeLowAndSla) {
+      const slaA = getTicketSlaInfo(
+        a,
+        statuses,
+        sent,
+        slaHoursThreshold,
+        slaWorkingHoursOnly,
+        holidaySet || undefined
+      ).breached;
+      const slaB = getTicketSlaInfo(
+        b,
+        statuses,
+        sent,
+        slaHoursThreshold,
+        slaWorkingHoursOnly,
+        holidaySet || undefined
+      ).breached;
+      if (slaA !== slaB) return slaA ? -1 : 1;
+      const ra = ratingOf(a) ?? 99;
+      const rb = ratingOf(b) ?? 99;
+      if (ra !== rb) return ra - rb;
+    }
+    const da = parseTicketDate(a['Date'])?.getTime() || 0;
+    const db = parseTicketDate(b['Date'])?.getTime() || 0;
+    return db - da;
+  });
+
+  const perPicAdded: Record<string, number> = {};
+  const perPicAfterTotal: Record<string, number> = { ...currentLoad };
+  cleanPics.forEach((p) => {
+    perPicAdded[p] = 0;
+  });
+
+  const assignments: Array<{ row: TicketRow; pic: string; prevPic: string }> = [];
+  sortedCandidates.forEach((r) => {
+    // Pick PIC with lowest current load (round-robin balanced by active workload)
+    let chosen = cleanPics[0];
+    let minLoad = perPicAfterTotal[chosen] ?? 0;
+    for (let idx = 1; idx < cleanPics.length; idx++) {
+      const candidatePic = cleanPics[idx];
+      const load = perPicAfterTotal[candidatePic] ?? 0;
+      if (load < minLoad) {
+        minLoad = load;
+        chosen = candidatePic;
+      }
+    }
+    assignments.push({
+      row: r,
+      pic: chosen,
+      prevPic: String(assignees[r['Ticket No']] || '').trim(),
+    });
+    perPicAdded[chosen] = (perPicAdded[chosen] || 0) + 1;
+    perPicAfterTotal[chosen] = (perPicAfterTotal[chosen] || 0) + 1;
+  });
+
+  return {
+    assignments,
+    perPicAdded,
+    perPicAfterTotal,
+    eligibleCount: sortedCandidates.length,
+  };
+}
+
+export function computeDistributorHealth(params: {
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  escalations?: Record<string, TicketEscalation>;
+  optOuts?: Record<string, TicketOptOut>;
+  resp: FormResponse[];
+  respMap: RespColMap;
+  slaHoursThreshold: number;
+  slaWorkingHoursOnly: boolean;
+  slaHolidays?: string[];
+}): DistributorHealthRow[] {
+  const {
+    rows,
+    statuses,
+    sent,
+    escalations = {},
+    optOuts = {},
+    resp,
+    respMap,
+    slaHoursThreshold,
+    slaWorkingHoursOnly,
+    slaHolidays = [],
+  } = params;
+
+  const holidaySet = toHolidaySet(slaHolidays);
+  const groups = new Map<
+    string,
+    {
+      clientCode: string;
+      clientName: string;
+      tickets: TicketRow[];
+    }
+  >();
+
+  rows.forEach((r) => {
+    const code = normalizeClientCodeKey(r['Client Code']) || '(TANPA KODE)';
+    const existing = groups.get(code);
+    if (!existing) {
+      groups.set(code, {
+        clientCode: String(r['Client Code'] || '').trim() || code,
+        clientName: String(r['Client Name'] || '').trim(),
+        tickets: [r],
+      });
+    } else {
+      existing.tickets.push(r);
+      if (!existing.clientName && r['Client Name']) {
+        existing.clientName = String(r['Client Name']).trim();
+      }
+    }
+  });
+
+  const out: DistributorHealthRow[] = [];
+  groups.forEach((g) => {
+    const ratings: number[] = [];
+    let lowRatingCount = 0;
+    let unresolvedCount = 0;
+    let slaBreachCount = 0;
+    let activeEscalationCount = 0;
+    let optOutCount = 0;
+    let formFilledCount = 0;
+    let latestTs = 0;
+    let latestTicketDate = '';
+
+    g.tickets.forEach((r) => {
+      const k = r['Ticket No'];
+      const st = statusOf(r, statuses, sent);
+      const isOpt = Boolean(optOuts[k]);
+      if (isOpt) optOutCount += 1;
+      const esc = escalations[k];
+      if (esc && !esc.resolved) activeEscalationCount += 1;
+      if (st === 'Belum' || st === 'Dikirim') unresolvedCount += 1;
+
+      const n = ratingOf(r);
+      if (n !== null) {
+        ratings.push(n);
+        if (n <= 2) lowRatingCount += 1;
+      }
+
+      if (
+        !isOpt &&
+        getTicketSlaInfo(
+          r,
+          statuses,
+          sent,
+          slaHoursThreshold,
+          slaWorkingHoursOnly,
+          holidaySet || undefined
+        ).breached
+      ) {
+        slaBreachCount += 1;
+      }
+
+      if (resp.length > 0 && findMatches(r, resp, respMap, rows).length > 0) {
+        formFilledCount += 1;
+      }
+
+      const d = parseTicketDate(r['Date']);
+      if (d && d.getTime() >= latestTs) {
+        latestTs = d.getTime();
+        latestTicketDate = r['Date'] || '';
+      }
+    });
+
+    const avgRating = ratings.length
+      ? ratings.reduce((sum, v) => sum + v, 0) / ratings.length
+      : null;
+
+    // Composite risk score prioritizing SLA breach, active L2 escalation, repeat low CSAT & unresolved backlog
+    const riskScore =
+      slaBreachCount * 28 +
+      activeEscalationCount * 25 +
+      lowRatingCount * 16 +
+      unresolvedCount * 10 +
+      (g.tickets.length > 1 ? (g.tickets.length - 1) * 8 : 0) +
+      (avgRating !== null && avgRating <= 2 ? 12 : avgRating !== null && avgRating <= 3 ? 5 : 0);
+
+    const riskTier: 'kritis' | 'perhatian' | 'pantau' =
+      slaBreachCount > 0 || activeEscalationCount > 0 || lowRatingCount >= 2 || riskScore >= 45
+        ? 'kritis'
+        : g.tickets.length >= 2 || unresolvedCount > 0 || lowRatingCount >= 1
+          ? 'perhatian'
+          : 'pantau';
+
+    out.push({
+      clientCode: g.clientCode,
+      clientName: g.clientName || 'Distributor',
+      totalTickets: g.tickets.length,
+      lowRatingCount,
+      avgRating,
+      unresolvedCount,
+      slaBreachCount,
+      activeEscalationCount,
+      optOutCount,
+      formFilledCount,
+      riskScore,
+      riskTier,
+      latestTicketDate,
+      tickets: g.tickets,
+    });
+  });
+
+  out.sort(
+    (a, b) =>
+      b.riskScore - a.riskScore ||
+      b.totalTickets - a.totalTickets ||
+      b.lowRatingCount - a.lowRatingCount
+  );
+  return out;
+}
+
+export function getDueFollowUpAlerts(params: {
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  followUpDue: Record<string, string>;
+  optOuts?: Record<string, TicketOptOut>;
+  names?: Record<string, string>;
+  clientContacts?: Record<string, ClientContactOverride>;
+  assignees?: Record<string, string>;
+}): FollowUpDueAlerts {
+  const {
+    rows,
+    statuses,
+    sent,
+    followUpDue,
+    optOuts = {},
+    names = {},
+    clientContacts = {},
+    assignees = {},
+  } = params;
+
+  const overdue: FollowUpDueItem[] = [];
+  const dueToday: FollowUpDueItem[] = [];
+  const allDue: FollowUpDueItem[] = [];
+
+  rows.forEach((r) => {
+    const k = r['Ticket No'];
+    if (optOuts[k]) return;
+    const st = statusOf(r, statuses, sent);
+    if (st === 'Selesai') return;
+    const due = parseFollowUpDueStatus(followUpDue[k]);
+    if (!due || !due.isDueOrOverdue) return;
+
+    const item: FollowUpDueItem = {
+      ticketNo: k,
+      clientCode: String(r['Client Code'] || ''),
+      clientName: String(r['Client Name'] || ''),
+      reqName: nameOf(r, names, clientContacts),
+      assignee: String(assignees[k] || ''),
+      dueStr: due.dueStr,
+      dueLabel: due.label,
+      isOverdue: due.isOverdue,
+      isToday: due.isToday,
+      row: r,
+    };
+    allDue.push(item);
+    if (due.isOverdue) overdue.push(item);
+    else dueToday.push(item);
+  });
+
+  allDue.sort((a, b) => {
+    if (a.isOverdue !== b.isOverdue) return a.isOverdue ? -1 : 1;
+    return a.dueStr.localeCompare(b.dueStr);
+  });
+
+  return {
+    overdue,
+    dueToday,
+    allDue,
+    totalCount: allDue.length,
+  };
+}
+
+function parseSentOrActivityDate(str: string): Date | null {
+  const s = String(str || '').trim();
+  if (!s) return null;
+  // DD/MM/YYYY HH:mm
+  const full = /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})$/.exec(s);
+  if (full) {
+    return new Date(+full[3], +full[2] - 1, +full[1], +full[4], +full[5]);
+  }
+  // DD/MM HH:mm
+  const short = /^(\d{2})\/(\d{2})\s+(\d{2}):(\d{2})$/.exec(s);
+  if (short) {
+    const now = new Date();
+    let d = new Date(now.getFullYear(), +short[2] - 1, +short[1], +short[3], +short[4]);
+    if (d.getTime() - now.getTime() > 30 * DAY_MS) {
+      d = new Date(now.getFullYear() - 1, +short[2] - 1, +short[1], +short[3], +short[4]);
+    }
+    return d;
+  }
+  return null;
+}
+
+export function computeChannelFunnelStats(params: {
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  via: Record<string, string>;
+  history: Record<string, TicketActivityEntry[]>;
+  resp: FormResponse[];
+  respMap: RespColMap;
+  optOuts?: Record<string, TicketOptOut>;
+}): ChannelFunnelStats {
+  const { rows, statuses, sent, via, history, resp, respMap, optOuts = {} } = params;
+  const activeRows = rows.filter((r) => !optOuts[r['Ticket No']]);
+  const totalTickets = activeRows.length;
+
+  let contactedTickets = 0;
+  let respondedTickets = 0;
+  let resolvedTickets = 0;
+
+  const contactDiffHours: number[] = [];
+  const formDiffHours: number[] = [];
+
+  const chCounters: Record<
+    ChannelConversionRow['key'],
+    { label: string; contacted: number; converted: number }
+  > = {
+    wa_initial: { label: 'WhatsApp Awal', contacted: 0, converted: 0 },
+    wa_followup: { label: 'Follow-up / Reminder WA', contacted: 0, converted: 0 },
+    phone_call: { label: 'Telepon (Call)', contacted: 0, converted: 0 },
+    email: { label: 'Email Follow-up', contacted: 0, converted: 0 },
+  };
+
+  activeRows.forEach((r) => {
+    const k = r['Ticket No'];
+    const st = statusOf(r, statuses, sent);
+    const entries = history[k] || [];
+    const matchedForms = resp.length > 0 ? findMatches(r, resp, respMap, rows) : [];
+    const hasForm = matchedForms.length > 0;
+    const isResponded = st === 'Dibalas' || st === 'Selesai' || hasForm;
+    const isResolved = st === 'Selesai';
+    const isContacted = st !== 'Belum' || Boolean(sent[k]) || entries.some((e) =>
+      ['wa_sent', 'wa_followup', 'wa_reminder', 'phone_call', 'email_sent'].includes(e.type)
+    );
+
+    if (isContacted) contactedTickets += 1;
+    if (isResponded) respondedTickets += 1;
+    if (isResolved) resolvedTickets += 1;
+
+    // Channel flags per ticket
+    const hasWaInitial =
+      entries.some((e) => e.type === 'wa_sent') || (Boolean(sent[k]) && via[k] !== 'email');
+    const hasWaFollowup = entries.some((e) => e.type === 'wa_followup' || e.type === 'wa_reminder');
+    const hasPhone = entries.some((e) => e.type === 'phone_call');
+    const hasEmail = entries.some((e) => e.type === 'email_sent') || via[k] === 'email';
+
+    if (hasWaInitial) {
+      chCounters.wa_initial.contacted += 1;
+      if (isResponded) chCounters.wa_initial.converted += 1;
+    }
+    if (hasWaFollowup) {
+      chCounters.wa_followup.contacted += 1;
+      if (isResponded) chCounters.wa_followup.converted += 1;
+    }
+    if (hasPhone) {
+      chCounters.phone_call.contacted += 1;
+      if (isResponded) chCounters.phone_call.converted += 1;
+    }
+    if (hasEmail) {
+      chCounters.email.contacted += 1;
+      if (isResponded) chCounters.email.converted += 1;
+    }
+
+    // Turnaround: Ticket created -> first outreach
+    const ticketDate = parseTicketDate(r['Latest Activity Date']) || parseTicketDate(r['Date']);
+    if (ticketDate) {
+      let firstContactDate: Date | null = null;
+      const contactEntries = entries.filter((e) =>
+        ['wa_sent', 'wa_followup', 'wa_reminder', 'phone_call', 'email_sent'].includes(e.type)
+      );
+      contactEntries.forEach((e) => {
+        const d = parseSentOrActivityDate(e.at);
+        if (d && (!firstContactDate || d < firstContactDate)) firstContactDate = d;
+      });
+      if (!firstContactDate && sent[k]) {
+        firstContactDate = parseSentOrActivityDate(sent[k]);
+      }
+      if (firstContactDate && firstContactDate.getTime() >= ticketDate.getTime()) {
+        const hrs = (firstContactDate.getTime() - ticketDate.getTime()) / HOUR_MS;
+        if (hrs <= 24 * 60) contactDiffHours.push(hrs);
+      }
+
+      if (hasForm) {
+        const formDates = matchedForms.map((f) => f.d).filter((d): d is Date => Boolean(d));
+        if (formDates.length > 0) {
+          const earliestForm = formDates.reduce((min, cur) => (cur < min ? cur : min));
+          const origin = firstContactDate || ticketDate;
+          if (earliestForm.getTime() >= origin.getTime()) {
+            const hrs = (earliestForm.getTime() - origin.getTime()) / HOUR_MS;
+            if (hrs <= 24 * 60) formDiffHours.push(hrs);
+          }
+        }
+      }
+    }
+  });
+
+  const avg = (arr: number[]): number | null =>
+    arr.length ? Math.round((arr.reduce((s, v) => s + v, 0) / arr.length) * 10) / 10 : null;
+
+  const pct = (part: number, whole: number): number =>
+    whole > 0 ? Math.round((part / whole) * 100) : 0;
+
+  const channels: ChannelConversionRow[] = (
+    ['wa_initial', 'wa_followup', 'phone_call', 'email'] as ChannelConversionRow['key'][]
+  ).map((key) => {
+    const c = chCounters[key];
+    return {
+      key,
+      label: c.label,
+      contactedCount: c.contacted,
+      convertedCount: c.converted,
+      conversionRatePct: pct(c.converted, c.contacted),
+    };
+  });
+
+  return {
+    totalTickets,
+    contactedTickets,
+    respondedTickets,
+    resolvedTickets,
+    contactRatePct: pct(contactedTickets, totalTickets),
+    responseRatePct: pct(respondedTickets, totalTickets),
+    resolveRatePct: pct(resolvedTickets, totalTickets),
+    avgFirstContactHours: avg(contactDiffHours),
+    avgFormResponseHours: avg(formDiffHours),
+    channels,
+  };
+}
+
+export function computeRootCausePareto(
+  rows: TicketRow[],
+  rootCauses: Record<string, TicketRootCause>
+): { list: RootCauseParetoRow[]; totalTagged: number; untaggedLowCount: number } {
+  const rowKeys = new Set(rows.map((r) => r['Ticket No']));
+  const counts = new Map<
+    RootCauseParetoRow['category'],
+    { total: number; open: number; progress: number; done: number }
+  >();
+  ROOT_CAUSE_CATEGORIES.forEach((cat) => {
+    counts.set(cat, { total: 0, open: 0, progress: 0, done: 0 });
+  });
+
+  let totalTagged = 0;
+  let untaggedLowCount = 0;
+
+  rows.forEach((r) => {
+    const k = r['Ticket No'];
+    const rc = rootCauses[k];
+    const n = ratingOf(r);
+    if (rc && rc.category) {
+      totalTagged += 1;
+      const bucket = counts.get(rc.category) || { total: 0, open: 0, progress: 0, done: 0 };
+      bucket.total += 1;
+      if (rc.internalStatus === 'Selesai') bucket.done += 1;
+      else if (rc.internalStatus === 'Dalam Perbaikan') bucket.progress += 1;
+      else bucket.open += 1;
+      counts.set(rc.category, bucket);
+    } else if (n !== null && n <= 2) {
+      untaggedLowCount += 1;
+    }
+  });
+
+  // Also include tagged entries if no dataset filter matches
+  void rowKeys;
+
+  const nonZero = [...counts.entries()]
+    .filter(([, b]) => b.total > 0)
+    .sort((a, b) => b[1].total - a[1].total);
+
+  let cumulative = 0;
+  const list: RootCauseParetoRow[] = nonZero.map(([category, b]) => {
+    const pct = totalTagged > 0 ? Math.round((b.total / totalTagged) * 100) : 0;
+    cumulative += b.total;
+    const cumulativePct = totalTagged > 0 ? Math.round((cumulative / totalTagged) * 100) : 0;
+    return {
+      category,
+      count: b.total,
+      pct,
+      cumulativePct,
+      openCount: b.open,
+      inProgressCount: b.progress,
+      doneCount: b.done,
+    };
+  });
+
+  return { list, totalTagged, untaggedLowCount };
 }
 
 export { DEFAULT_TEMPLATE };

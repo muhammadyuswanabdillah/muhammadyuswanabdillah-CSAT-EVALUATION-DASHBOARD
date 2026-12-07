@@ -21,13 +21,77 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    id: '2026-12-07-v30',
+    date: '07 Desember 2026',
+    isoDate: '2026-12-07',
+    version: 'v3.0',
+    summary:
+      'Peluncuran v3.0 dengan sinkronisasi penuh Tim Cloud v3.0, pembagian tugas PIC otomatis (Auto-Distribute), Watchlist Kesehatan Distributor, kalender libur nasional & pengingat live jatuh tempo SLA/follow-up, Funnel Konversi Kanal CSAT, serta Tagging Kategori Masalah & Action Plan (Pareto Review).',
+    isLatest: true,
+    items: [
+      {
+        id: 'upd-v30-cloud-sync-and-auto-distribute',
+        category: 'Fitur Baru',
+        area: 'Tim Cloud & Distribusi PIC',
+        title: 'Sinkronisasi Cloud Penuh & Bagi Tugas PIC Otomatis (Auto-Distribute)',
+        description:
+          'Memperluas sinkronisasi real-time Tim Cloud agar PIC, jadwal follow-up, eskalasi L2, opt-out, tag masalah, master kontak DT, aturan jam kerja & hari libur SLA ikut tersinkron ke seluruh tim, dilengkapi modal pembagian tugas PIC round-robin seimbang.',
+        details: [
+          'Tombol Bagi PIC di toolbar tabel tiket dapat membagikan antrean Belum Diklaim atau Belum & Dikirim ke beberapa PIC secara merata dengan prioritas tiket lewat SLA dan rating rendah lebih dulu.',
+          'Mendukung tambah nama PIC manual atau memilih otomatis anggota ruang kerja Tim Cloud beserta preview distribusi sebelum diterapkan.',
+        ],
+      },
+      {
+        id: 'upd-v30-distributor-watchlist',
+        category: 'Fitur Baru',
+        area: 'Tiket & Kesehatan DT',
+        title: 'Watchlist Distributor Berisiko (Distributor Health Monitor)',
+        description:
+          'Menilai tingkat risiko tiap distributor (Kritis, Perhatian, Pantau) secara otomatis berdasarkan pelanggaran SLA, eskalasi L2 aktif, jumlah rating ≤ 2, tunggakan belum selesai, dan kasus berulang.',
+        details: [
+          'Tombol Watchlist DT di toolbar tabel tiket menampilkan peringkat distributor berisiko beserta tombol Filter Tabel 1-klik dan akses langsung ke riwayat Repeat Case.',
+        ],
+      },
+      {
+        id: 'upd-v30-due-alerts-and-holidays',
+        category: 'Fitur Baru',
+        area: 'SLA & Pengingat Follow-up',
+        title: 'Kalender Libur Nasional SLA & Notifikasi Live Jatuh Tempo Follow-up',
+        description:
+          'Menghadirkan tombol Libur SLA untuk mengecualikan tanggal merah/cuti bersama Indonesia (termasuk preset 2026 dan tanggal kustom) dari perhitungan jam kerja SLA, serta pemantau jatuh tempo follow-up otomatis tiap 30 detik WIB.',
+        details: [
+          'Lencana jumlah tiket jatuh tempo/terlewat tampil di menu navigasi Tiket & Kirim WA, disertai banner peringatan cepat di atas tabel dan notifikasi toast saat jadwal baru tiba.',
+        ],
+      },
+      {
+        id: 'upd-v30-channel-conversion-funnel',
+        category: 'Fitur Baru',
+        area: 'Grafik CSAT',
+        title: 'Analitik Funnel Konversi Kanal & Kecepatan Tindak Lanjut',
+        description:
+          'Menambahkan visualisasi 4 tahap funnel CSAT (Total Tiket → Dihubungi → Mengisi Form → Selesai) beserta tabel konversi per kanal (WA, Email, Telepon, Belum Kirim) dan rata-rata waktu respons.',
+      },
+      {
+        id: 'upd-v30-root-cause-pareto',
+        category: 'Fitur Baru',
+        area: 'Tiket, Grafik & Export',
+        title: 'Tagging Kategori Masalah Terstruktur & Action Plan (Pareto Review)',
+        description:
+          'Menambahkan tombol Tag Masalah di tiap baris tiket untuk mencatat kategori akar masalah baku, rencana perbaikan (Action Plan), dan status internal (Terbuka, Dalam Perbaikan, Selesai).',
+        details: [
+          'Tersedia panel Pareto Review Kategori Masalah & Action Plan di tab Grafik CSAT untuk memantau 80% sumber keluhan utama dan progres perbaikannya.',
+          'Kategori Masalah dan Action Plan ikut tersimpan di Tim Cloud, Google Drive, cadangan JSON, dan kolom khusus pada export Excel Evaluasi CSAT & Log Aktivitas.',
+        ],
+      },
+    ],
+  },
+  {
     id: '2026-12-07-v29',
     date: '07 Desember 2026',
     isoDate: '2026-12-07',
     version: 'v2.9',
     summary:
       'Penambahan Master Kontak per Kode Distributor, klaim & penugasan PIC dengan preset Tiket Saya, eskalasi kasus kritis ke L2/Supervisor, upload Excel mode gabung (Incremental Merge), penanda Opt-Out / Jangan Hubungi Lagi, serta export Audit Trail Log Aktivitas Tim.',
-    isLatest: true,
     items: [
       {
         id: 'upd-master-dt-contacts',

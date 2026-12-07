@@ -103,8 +103,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'name', 'ownerId', 'ownerName', 'joinCode', 'sourceName',
           'rowCount', 'chunkCount', 'datasetVersion',
-          'target', 'fuDaysThreshold', 'slaHoursThreshold',
-          'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
+          'target', 'fuDaysThreshold', 'slaHoursThreshold', 'slaWorkingHoursOnly', 'slaHolidays',
+          'clientContacts', 'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
           'tplEmailSubject', 'tplEmailBody', 'formUrl', 'respUrl',
           'createdAt', 'updatedAt', 'updatedByUid', 'updatedByName'
         ])
@@ -121,6 +121,9 @@ service cloud.firestore {
         && (data.target is int || data.target is float) && data.target >= 1 && data.target <= 5
         && (data.fuDaysThreshold is int || data.fuDaysThreshold is float) && data.fuDaysThreshold >= 1 && data.fuDaysThreshold <= 30
         && (data.slaHoursThreshold is int || data.slaHoursThreshold is float) && data.slaHoursThreshold >= 1 && data.slaHoursThreshold <= 168
+        && (!('slaWorkingHoursOnly' in data) || data.slaWorkingHoursOnly is bool)
+        && (!('slaHolidays' in data) || (data.slaHolidays is list && data.slaHolidays.size() <= 100 && (data.slaHolidays.size() == 0 || (data.slaHolidays[0] is string && data.slaHolidays[0].size() == 10))))
+        && (!('clientContacts' in data) || (data.clientContacts is map && data.clientContacts.size() <= 500))
         && data.template is string && data.template.size() <= 10000
         && data.tplLow is string && data.tplLow.size() <= 10000
         && data.tplMid is string && data.tplMid.size() <= 10000
@@ -152,6 +155,39 @@ service cloud.firestore {
         && data.lastSeenAt is timestamp;
     }
 
+    function isValidEscalationMap(esc) {
+      return esc is map
+        && esc.keys().hasAll(['level', 'reason', 'escalatedAt', 'escalatedBy', 'resolved'])
+        && esc.keys().hasOnly(['level', 'reason', 'l2Ticket', 'escalatedAt', 'escalatedBy', 'resolved', 'resolvedAt'])
+        && esc.level in ['L2 DMS', 'Supervisor', 'Product / Tech']
+        && esc.reason is string && esc.reason.size() <= 2000
+        && (!('l2Ticket' in esc) || (esc.l2Ticket is string && esc.l2Ticket.size() <= 80))
+        && esc.escalatedAt is string && esc.escalatedAt.size() <= 40
+        && esc.escalatedBy is string && esc.escalatedBy.size() <= 80
+        && esc.resolved is bool
+        && (!('resolvedAt' in esc) || (esc.resolvedAt is string && esc.resolvedAt.size() <= 40));
+    }
+
+    function isValidOptOutMap(opt) {
+      return opt is map
+        && opt.keys().hasAll(['reason', 'markedAt', 'markedBy'])
+        && opt.keys().hasOnly(['reason', 'markedAt', 'markedBy'])
+        && opt.reason is string && opt.reason.size() <= 500
+        && opt.markedAt is string && opt.markedAt.size() <= 40
+        && opt.markedBy is string && opt.markedBy.size() <= 80;
+    }
+
+    function isValidRootCauseMap(rc) {
+      return rc is map
+        && rc.keys().hasAll(['category', 'actionPlan', 'internalStatus', 'updatedAt', 'updatedBy'])
+        && rc.keys().hasOnly(['category', 'actionPlan', 'internalStatus', 'updatedAt', 'updatedBy'])
+        && rc.category is string && rc.category.size() >= 1 && rc.category.size() <= 80
+        && rc.actionPlan is string && rc.actionPlan.size() <= 2000
+        && rc.internalStatus in ['Terbuka', 'Dalam Perbaikan', 'Selesai']
+        && rc.updatedAt is string && rc.updatedAt.size() <= 40
+        && rc.updatedBy is string && rc.updatedBy.size() <= 80;
+    }
+
     function isValidTicketCollab(data, workspaceId) {
       return data.keys().hasAll([
           'workspaceId', 'ticketNo', 'status', 'note', 'sentAt', 'via',
@@ -159,7 +195,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'workspaceId', 'ticketNo', 'status', 'note', 'sentAt', 'via',
-          'phoneOverride', 'nameOverride', 'history', 'updatedAt', 'updatedByUid', 'updatedByName'
+          'phoneOverride', 'nameOverride', 'history',
+          'assignee', 'followUpDue', 'escalation', 'optOut', 'rootCause',
+          'updatedAt', 'updatedByUid', 'updatedByName'
         ])
         && data.workspaceId == workspaceId
         && isValidWorkspaceId(data.workspaceId)
@@ -172,6 +210,11 @@ service cloud.firestore {
         && data.nameOverride is string && data.nameOverride.size() <= 120
         && data.history is list && data.history.size() <= 30
         && (data.history.size() == 0 || data.history[0] is map)
+        && (!('assignee' in data) || (data.assignee is string && data.assignee.size() <= 80))
+        && (!('followUpDue' in data) || (data.followUpDue is string && data.followUpDue.size() <= 32))
+        && (!('escalation' in data) || data.escalation == null || isValidEscalationMap(data.escalation))
+        && (!('optOut' in data) || data.optOut == null || isValidOptOutMap(data.optOut))
+        && (!('rootCause' in data) || data.rootCause == null || isValidRootCauseMap(data.rootCause))
         && data.updatedAt is timestamp
         && isValidId(data.updatedByUid)
         && data.updatedByUid == request.auth.uid
@@ -254,16 +297,16 @@ service cloud.firestore {
           (isWorkspaceLeader(workspaceId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'joinCode', 'sourceName', 'rowCount', 'chunkCount', 'datasetVersion',
-              'target', 'fuDaysThreshold', 'slaHoursThreshold',
-              'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
+              'target', 'fuDaysThreshold', 'slaHoursThreshold', 'slaWorkingHoursOnly', 'slaHolidays',
+              'clientContacts', 'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
               'tplEmailSubject', 'tplEmailBody', 'formUrl', 'respUrl',
               'updatedAt', 'updatedByUid', 'updatedByName'
             ])) ||
-          // Action 2: PIC member can upload new dataset or update templates/thresholds/sheet URL without changing workspace name or joinCode
+          // Action 2: PIC member can upload new dataset or update templates/thresholds/holidays/contacts/sheet URL without changing workspace name or joinCode
           incoming().diff(existing()).affectedKeys().hasOnly([
             'sourceName', 'rowCount', 'chunkCount', 'datasetVersion',
-            'target', 'fuDaysThreshold', 'slaHoursThreshold',
-            'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
+            'target', 'fuDaysThreshold', 'slaHoursThreshold', 'slaWorkingHoursOnly', 'slaHolidays',
+            'clientContacts', 'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
             'tplEmailSubject', 'tplEmailBody', 'formUrl', 'respUrl',
             'updatedAt', 'updatedByUid', 'updatedByName'
           ])
@@ -337,7 +380,8 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'note', 'sentAt', 'via', 'phoneOverride', 'nameOverride',
-            'history', 'updatedAt', 'updatedByUid', 'updatedByName'
+            'history', 'assignee', 'followUpDue', 'escalation', 'optOut', 'rootCause',
+            'updatedAt', 'updatedByUid', 'updatedByName'
           ]);
 
         allow delete: if isValidWorkspaceId(workspaceId) && isValidId(ticketId)

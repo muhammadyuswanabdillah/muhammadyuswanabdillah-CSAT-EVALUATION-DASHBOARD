@@ -1,4 +1,11 @@
-import type { AccentKey, LayoutMode, TicketRow, TicketStatus } from '../types/csat';
+import type {
+  AccentKey,
+  LayoutMode,
+  RootCauseCategory,
+  RootCauseInternalStatus,
+  TicketRow,
+  TicketStatus,
+} from '../types/csat';
 
 export const DEFAULT_DATA: TicketRow[] = [
   {
@@ -228,6 +235,7 @@ export const STORAGE_KEYS = {
   FU_DAYS: 'csat_fu_days',
   SLA_HOURS: 'csat_sla_hours',
   SLA_WORK_HOURS: 'csat_sla_work_hours_v1',
+  SLA_HOLIDAYS: 'csat_sla_holidays_v1',
   FU_SCHEDULE: 'csat_fu_schedule_v1',
   SNAPSHOTS: 'csat_period_snapshots_v1',
   CLIENT_CONTACTS: 'csat_client_contacts_v1',
@@ -235,6 +243,7 @@ export const STORAGE_KEYS = {
   PIC_NAME: 'csat_local_pic_name_v1',
   ESCALATIONS: 'csat_escalations_v1',
   OPTOUTS: 'csat_optouts_v1',
+  ROOT_CAUSES: 'csat_root_causes_v1',
   HISTORY: 'csat_wa_history_v1',
   SEEN_RESP: 'csat_wa_seen_resp_v1',
   AUTO_MARK_RESP: 'csat_auto_mark_responded_v1',
@@ -261,6 +270,7 @@ export const STORE_LABELS: Record<string, string> = {
   csat_local_pic_name_v1: 'Nama PIC aktif lokal',
   csat_escalations_v1: 'Eskalasi kasus ke L2 / Supervisor',
   csat_optouts_v1: 'Penanda Opt-Out / Jangan Hubungi',
+  csat_root_causes_v1: 'Tagging Root Cause & Action Plan',
   csat_wa_theme_v1: 'Tema',
   csat_wa_form_url_v1: 'Link Google Form CSAT',
   csat_wa_resp_url_v1: 'Link respons form',
@@ -268,6 +278,7 @@ export const STORE_LABELS: Record<string, string> = {
   csat_fu_days: 'Batas follow-up',
   csat_sla_hours: 'Batas SLA (jam)',
   csat_sla_work_hours_v1: 'SLA hanya hitung jam kerja L1',
+  csat_sla_holidays_v1: 'Daftar tanggal libur nasional SLA',
   csat_fu_schedule_v1: 'Jadwal follow-up & telepon ulang',
   csat_period_snapshots_v1: 'Snapshot perbandingan bulanan',
   csat_wa_history_v1: 'Riwayat aktivitas tiket',
@@ -275,6 +286,41 @@ export const STORE_LABELS: Record<string, string> = {
   csat_auto_mark_responded_v1: 'Auto-ubah status saat form terisi',
   csat_page_size: 'Jumlah per halaman',
 };
+
+export const ROOT_CAUSE_CATEGORIES: RootCauseCategory[] = [
+  'Respon Lambat',
+  'Solusi Kurang Tepat',
+  'Bug / Error DMS',
+  'Komunikasi Agen',
+  'Salah Paham Prosedur',
+  'Masalah Data / Sinkronisasi',
+  'Lainnya',
+];
+
+export const ROOT_CAUSE_INTERNAL_STATUSES: RootCauseInternalStatus[] = [
+  'Terbuka',
+  'Dalam Perbaikan',
+  'Selesai',
+];
+
+export const DEFAULT_SLA_HOLIDAY_PRESETS_2026: Array<{ date: string; label: string }> = [
+  { date: '2026-01-01', label: 'Tahun Baru Masehi' },
+  { date: '2026-01-16', label: 'Isra Mikraj Nabi Muhammad SAW' },
+  { date: '2026-02-17', label: 'Tahun Baru Imlek 2577' },
+  { date: '2026-03-19', label: 'Hari Suci Nyepi' },
+  { date: '2026-03-20', label: 'Idul Fitri 1447 H (Hari 1)' },
+  { date: '2026-03-21', label: 'Idul Fitri 1447 H (Hari 2)' },
+  { date: '2026-04-03', label: 'Wafat Yesus Kristus' },
+  { date: '2026-05-01', label: 'Hari Buruh Internasional' },
+  { date: '2026-05-14', label: 'Kenaikan Yesus Kristus' },
+  { date: '2026-05-27', label: 'Idul Adha 1447 H' },
+  { date: '2026-05-31', label: 'Hari Raya Waisak 2570 BE' },
+  { date: '2026-06-01', label: 'Hari Lahir Pancasila' },
+  { date: '2026-06-16', label: 'Tahun Baru Islam 1448 H' },
+  { date: '2026-08-17', label: 'Hari Kemerdekaan RI' },
+  { date: '2026-08-25', label: 'Maulid Nabi Muhammad SAW' },
+  { date: '2026-12-25', label: 'Hari Raya Natal' },
+];
 
 export const GROUP_LABELS = {
   all: 'Umum',

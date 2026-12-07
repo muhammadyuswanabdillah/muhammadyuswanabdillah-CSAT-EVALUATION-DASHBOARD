@@ -157,6 +157,18 @@
           "type": "number",
           "description": "Low-rating SLA breach threshold in hours (1 to 168)."
         },
+        "slaWorkingHoursOnly": {
+          "type": "boolean",
+          "description": "Whether SLA uses L1 working hours (Mon-Sat 08:00-20:00 WIB) excluding holidays."
+        },
+        "slaHolidays": {
+          "type": "array",
+          "description": "List of YYYY-MM-DD national holiday strings excluded from L1 SLA hours (max 100 entries)."
+        },
+        "clientContacts": {
+          "type": "object",
+          "description": "Master contact overrides keyed by normalized Client Code (max 500 entries)."
+        },
         "template": {
           "type": "string",
           "maxLength": 10000,
@@ -367,6 +379,28 @@
         "history": {
           "type": "array",
           "description": "Bounded activity log entries (max 30 items, native objects with id, at, type, detail, actorName)."
+        },
+        "assignee": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Assigned PIC display name."
+        },
+        "followUpDue": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Scheduled follow-up reminder timestamp (YYYY-MM-DDTHH:mm WIB)."
+        },
+        "escalation": {
+          "type": ["object", "null"],
+          "description": "L2/Supervisor escalation metadata or null when cleared."
+        },
+        "optOut": {
+          "type": ["object", "null"],
+          "description": "Opt-out / do-not-contact metadata or null when cleared."
+        },
+        "rootCause": {
+          "type": ["object", "null"],
+          "description": "Structured root cause category & action plan metadata or null when cleared."
         },
         "updatedAt": {
           "type": "string",

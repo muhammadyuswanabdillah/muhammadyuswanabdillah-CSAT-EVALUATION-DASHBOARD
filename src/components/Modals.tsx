@@ -31,8 +31,19 @@ import {
   Ban,
   GitMerge,
   Replace,
+  CalendarOff,
+  Tags,
+  UserCog,
+  Activity,
+  Plus,
 } from 'lucide-react';
-import { STATUSES, STORE_LABELS } from '../data/defaults';
+import {
+  DEFAULT_SLA_HOLIDAY_PRESETS_2026,
+  ROOT_CAUSE_CATEGORIES,
+  ROOT_CAUSE_INTERNAL_STATUSES,
+  STATUSES,
+  STORE_LABELS,
+} from '../data/defaults';
 import type {
   ClientContactOverride,
   ConfirmState,
@@ -40,16 +51,22 @@ import type {
   EscalationLevel,
   FormResponse,
   RespColMap,
+  RootCauseCategory,
+  RootCauseInternalStatus,
   TicketActivityEntry,
   TicketActivityType,
   TicketEscalation,
+  TicketOptOut,
+  TicketRootCause,
   TicketRow,
   TicketStatus,
   ToastMessage,
   UploadMergeAnalysis,
 } from '../types/csat';
 import {
+  autoDistributePicPlan,
   buildPrefilledFormUrl,
+  computeDistributorHealth,
   findMatchedTicketsForResp,
   findMatches,
   fmtDate,
@@ -63,7 +80,6 @@ import {
   normPhone,
   openExternalLink,
   parseTicketDate,
-  phoneOf,
   ratingOf,
   respFingerprint,
   splitTahap,
@@ -628,6 +644,7 @@ interface TicketHistoryModalProps {
   names: Record<string, string>;
   slaHoursThreshold: number;
   slaWorkingHoursOnly?: boolean;
+  slaHolidays?: string[];
   clientContacts?: Record<string, ClientContactOverride>;
   onClose: () => void;
 }
@@ -700,6 +717,11 @@ const ACTIVITY_META: Record<
     badgeClass: 'bg-[var(--warning-soft)] text-[var(--warning)]',
     Icon: Ban,
   },
+  root_cause_updated: {
+    label: 'Root Cause & Action Plan',
+    badgeClass: 'bg-[var(--accent-soft)] text-[var(--accent)]',
+    Icon: Tags,
+  },
 };
 
 export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
@@ -712,13 +734,21 @@ export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
   names,
   slaHoursThreshold,
   slaWorkingHoursOnly = true,
+  slaHolidays = [],
   clientContacts,
   onClose,
 }) => {
   if (!row) return null;
   const k = row['Ticket No'];
   const st = statusOf(row, statuses, sent);
-  const sla = getTicketSlaInfo(row, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly);
+  const sla = getTicketSlaInfo(
+    row,
+    statuses,
+    sent,
+    slaHoursThreshold,
+    slaWorkingHoursOnly,
+    slaHolidays
+  );
   const n = ratingOf(row);
   const reqName = nameOf(row, names, clientContacts);
   const curNote = notes[k] || '';
@@ -1603,6 +1633,7 @@ interface RepeatCaseModalProps {
   respMap: RespColMap;
   slaHoursThreshold: number;
   slaWorkingHoursOnly?: boolean;
+  slaHolidays?: string[];
   clientContacts?: Record<string, ClientContactOverride>;
   onFilterClient: (clientCode: string) => void;
   onOpenHistory: (row: TicketRow) => void;
@@ -1620,6 +1651,7 @@ export const RepeatCaseModal: React.FC<RepeatCaseModalProps> = ({
   respMap,
   slaHoursThreshold,
   slaWorkingHoursOnly = true,
+  slaHolidays = [],
   clientContacts,
   onFilterClient,
   onOpenHistory,
@@ -1717,7 +1749,14 @@ export const RepeatCaseModal: React.FC<RepeatCaseModalProps> = ({
             const k = t['Ticket No'];
             const st = statusOf(t, statuses, sent);
             const n = ratingOf(t);
-            const sla = getTicketSlaInfo(t, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly);
+            const sla = getTicketSlaInfo(
+              t,
+              statuses,
+              sent,
+              slaHoursThreshold,
+              slaWorkingHoursOnly,
+              slaHolidays
+            );
             const matches = findMatches(t, resp, respMap);
             const note = notes[k] || '';
 
@@ -2423,6 +2462,1043 @@ export const UploadMergeModal: React.FC<UploadMergeModalProps> = ({
             >
               <GitMerge className="h-3.5 w-3.5" />
               Gabungkan ({mergedTotal} tiket)
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ===== 15. Auto-Distribute PIC Round-Robin Modal ===== */
+interface AutoDistributeModalProps {
+  open: boolean;
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  assignees: Record<string, string>;
+  optOuts: Record<string, TicketOptOut>;
+  currentActorName: string;
+  teamMemberNames: string[];
+  slaHoursThreshold: number;
+  slaWorkingHoursOnly: boolean;
+  slaHolidays: string[];
+  onConfirmDistribute: (assignments: Array<{ row: TicketRow; pic: string }>) => void;
+  onClose: () => void;
+}
+
+export const AutoDistributeModal: React.FC<AutoDistributeModalProps> = ({
+  open,
+  rows,
+  statuses,
+  sent,
+  assignees,
+  optOuts,
+  currentActorName,
+  teamMemberNames,
+  slaHoursThreshold,
+  slaWorkingHoursOnly,
+  slaHolidays,
+  onConfirmDistribute,
+  onClose,
+}) => {
+  const availablePool = React.useMemo(() => {
+    const set = new Set<string>();
+    if (currentActorName.trim()) set.add(currentActorName.trim());
+    teamMemberNames.forEach((n) => {
+      if (n.trim()) set.add(n.trim());
+    });
+    Object.values(assignees).forEach((n) => {
+      if (n.trim()) set.add(n.trim());
+    });
+    return [...set].sort((a, b) => a.localeCompare(b, 'id'));
+  }, [currentActorName, teamMemberNames, assignees]);
+
+  const [selectedPics, setSelectedPics] = useState<string[]>([]);
+  const [customPics, setCustomPics] = useState<string[]>([]);
+  const [newPicInput, setNewPicInput] = useState('');
+  const [onlyUnassigned, setOnlyUnassigned] = useState(true);
+  const [prioritizeLowAndSla, setPrioritizeLowAndSla] = useState(true);
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedPics(availablePool.slice());
+    setNewPicInput('');
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [open, availablePool, onClose]);
+
+  const allChoices = React.useMemo(
+    () => Array.from(new Set([...availablePool, ...customPics])).sort((a, b) => a.localeCompare(b, 'id')),
+    [availablePool, customPics]
+  );
+
+  const plan = React.useMemo(
+    () =>
+      autoDistributePicPlan({
+        rows,
+        statuses,
+        sent,
+        assignees,
+        optOuts,
+        pics: selectedPics,
+        onlyUnassigned,
+        prioritizeLowAndSla,
+        slaHoursThreshold,
+        slaWorkingHoursOnly,
+        slaHolidays,
+      }),
+    [
+      rows,
+      statuses,
+      sent,
+      assignees,
+      optOuts,
+      selectedPics,
+      onlyUnassigned,
+      prioritizeLowAndSla,
+      slaHoursThreshold,
+      slaWorkingHoursOnly,
+      slaHolidays,
+    ]
+  );
+
+  if (!open) return null;
+
+  const handleAddPic = () => {
+    const name = newPicInput.trim();
+    if (!name) return;
+    if (!allChoices.includes(name)) {
+      setCustomPics((prev) => [...prev, name]);
+    }
+    if (!selectedPics.includes(name)) {
+      setSelectedPics((prev) => [...prev, name]);
+    }
+    setNewPicInput('');
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Bagi Tugas PIC Otomatis"
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <UserCog className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[var(--text)]">
+                Bagi Tugas PIC Otomatis (Round-Robin Seimbang)
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                Bagikan tiket terbuka (non-Opt-Out) secara merata sesuai beban aktif tiap anggota tim.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup modal bagi tugas"
+            className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-xs">
+            <div className="font-semibold text-[var(--text)]">Pilih Anggota PIC Penerima Tugas</div>
+            <div className="flex flex-wrap gap-2">
+              {allChoices.map((pic) => {
+                const active = selectedPics.includes(pic);
+                return (
+                  <button
+                    key={pic}
+                    type="button"
+                    onClick={() =>
+                      setSelectedPics((prev) =>
+                        active ? prev.filter((p) => p !== pic) : [...prev, pic]
+                      )
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                        : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]'
+                    }`}
+                  >
+                    <UserCheck className="h-3.5 w-3.5" />
+                    {pic}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="text"
+                value={newPicInput}
+                onChange={(e) => setNewPicInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddPic();
+                  }
+                }}
+                placeholder="Tambah nama PIC tim (mis. Yuswan, Rina)…"
+                className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleAddPic}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-xs">
+            <label className="flex cursor-pointer items-center gap-2 font-medium text-[var(--text)]">
+              <input
+                type="checkbox"
+                checked={onlyUnassigned}
+                onChange={(e) => setOnlyUnassigned(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-[var(--border)]"
+              />
+              <span>Hanya tiket Belum Diklaim PIC (tidak menimpa tugas yang sudah ada PIC-nya)</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 font-medium text-[var(--text)]">
+              <input
+                type="checkbox"
+                checked={prioritizeLowAndSla}
+                onChange={(e) => setPrioritizeLowAndSla(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-[var(--border)]"
+              />
+              <span>Prioritaskan distribusi tiket Lewat SLA &amp; Rating ≤ 2 terlebih dahulu</span>
+            </label>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-[var(--border)]">
+            <div className="border-b border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs font-semibold text-[var(--text)]">
+              Simulasi Pembagian:{' '}
+              <span className="font-mono-num text-[var(--accent)]">{plan.eligibleCount}</span> tiket siap
+              dibagikan ke <span className="font-mono-num">{selectedPics.length}</span> PIC
+            </div>
+            {selectedPics.length === 0 ? (
+              <div className="px-4 py-6 text-center text-xs text-[var(--muted)]">
+                Pilih minimal 1 PIC untuk melihat simulasi pembagian tugas.
+              </div>
+            ) : (
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[10px] uppercase tracking-wider text-[var(--muted)]">
+                    <th className="px-3.5 py-2">Nama PIC</th>
+                    <th className="px-3.5 py-2 text-right">Tugas Baru</th>
+                    <th className="px-3.5 py-2 text-right">Total Beban Aktif Setelahnya</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {selectedPics.map((pic) => (
+                    <tr
+                      key={pic}
+                      className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-subtle)]"
+                    >
+                      <td className="px-3.5 py-2 font-semibold text-[var(--text)]">{pic}</td>
+                      <td className="px-3.5 py-2 text-right font-mono-num font-bold text-[var(--success)]">
+                        +{plan.perPicAdded[pic] || 0}
+                      </td>
+                      <td className="px-3.5 py-2 text-right font-mono-num text-[var(--text)]">
+                        {plan.perPicAfterTotal[pic] || 0} tiket
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            disabled={plan.assignments.length === 0}
+            onClick={() => {
+              onConfirmDistribute(plan.assignments.map((a) => ({ row: a.row, pic: a.pic })));
+              onClose();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <UserCheck className="h-3.5 w-3.5" />
+            Bagikan {plan.assignments.length} Tiket Sekarang
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ===== 16. Distributor Health Watchlist Modal ===== */
+interface DistributorHealthModalProps {
+  open: boolean;
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  escalations: Record<string, TicketEscalation>;
+  optOuts: Record<string, TicketOptOut>;
+  resp: FormResponse[];
+  respMap: RespColMap;
+  slaHoursThreshold: number;
+  slaWorkingHoursOnly: boolean;
+  slaHolidays: string[];
+  onFilterClient: (clientCode: string) => void;
+  onOpenRepeatCase: (clientCode: string, clientName: string, list: TicketRow[]) => void;
+  onClose: () => void;
+}
+
+export const DistributorHealthModal: React.FC<DistributorHealthModalProps> = ({
+  open,
+  rows,
+  statuses,
+  sent,
+  escalations,
+  optOuts,
+  resp,
+  respMap,
+  slaHoursThreshold,
+  slaWorkingHoursOnly,
+  slaHolidays,
+  onFilterClient,
+  onOpenRepeatCase,
+  onClose,
+}) => {
+  const [tierFilter, setTierFilter] = useState<'all' | 'kritis' | 'perhatian' | 'repeat'>('all');
+  const [q, setQ] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [open, onClose]);
+
+  const list = React.useMemo(
+    () =>
+      computeDistributorHealth({
+        rows,
+        statuses,
+        sent,
+        escalations,
+        optOuts,
+        resp,
+        respMap,
+        slaHoursThreshold,
+        slaWorkingHoursOnly,
+        slaHolidays,
+      }),
+    [rows, statuses, sent, escalations, optOuts, resp, respMap, slaHoursThreshold, slaWorkingHoursOnly, slaHolidays]
+  );
+
+  const filtered = React.useMemo(() => {
+    const query = q.trim().toLowerCase();
+    return list.filter((item) => {
+      if (tierFilter === 'kritis' && item.riskTier !== 'kritis') return false;
+      if (tierFilter === 'perhatian' && item.riskTier !== 'perhatian') return false;
+      if (tierFilter === 'repeat' && item.totalTickets < 2) return false;
+      if (query) {
+        const hay = `${item.clientCode} ${item.clientName}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+  }, [list, tierFilter, q]);
+
+  if (!open) return null;
+
+  const kritisCount = list.filter((x) => x.riskTier === 'kritis').length;
+  const perhatianCount = list.filter((x) => x.riskTier === 'perhatian').length;
+  const repeatCount = list.filter((x) => x.totalTickets >= 2).length;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Watchlist Kesehatan Distributor"
+        className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--danger-soft)] text-[var(--danger)]">
+              <Activity className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[var(--text)]">
+                Watchlist Kesehatan Distributor ({list.length} Distributor)
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                Urutan otomatis berdasarkan skor risiko: Lewat SLA, Eskalasi L2 aktif, Rating ≤ 2,
+                tunggakan tindak lanjut &amp; kasus berulang.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup watchlist distributor"
+            className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { id: 'all' as const, label: `Semua (${list.length})` },
+              { id: 'kritis' as const, label: `Kritis (${kritisCount})` },
+              { id: 'perhatian' as const, label: `Perhatian (${perhatianCount})` },
+              { id: 'repeat' as const, label: `Repeat Case ≥2x (${repeatCount})` },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setTierFilter(tab.id)}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  tierFilter === tab.id
+                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Cari kode / nama distributor…"
+            className="w-60 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+          />
+        </div>
+
+        <div className="flex-1 overflow-auto p-5">
+          {filtered.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-10 text-center text-xs text-[var(--muted)]">
+              Tidak ada distributor yang cocok dengan filter watchlist.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-[var(--border)]">
+              <table className="w-full min-w-[760px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                    <th className="px-3.5 py-2.5">Distributor</th>
+                    <th className="px-3 py-2.5 text-center">Tier</th>
+                    <th className="px-3 py-2.5 text-right">Tiket</th>
+                    <th className="px-3 py-2.5 text-right">Rating ≤ 2</th>
+                    <th className="px-3 py-2.5 text-right">Avg CSAT</th>
+                    <th className="px-3 py-2.5 text-right">Belum/Dikirim</th>
+                    <th className="px-3 py-2.5 text-right">Lewat SLA</th>
+                    <th className="px-3 py-2.5 text-right">L2 Aktif</th>
+                    <th className="px-3.5 py-2.5 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((item) => (
+                    <tr
+                      key={item.clientCode}
+                      className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-subtle)]"
+                    >
+                      <td className="px-3.5 py-2.5">
+                        <div className="font-mono-num font-bold text-[var(--text)]">
+                          {item.clientCode}
+                        </div>
+                        <div className="text-[11px] text-[var(--muted)]">{item.clientName}</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        <span
+                          className={`inline-block rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            item.riskTier === 'kritis'
+                              ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                              : item.riskTier === 'perhatian'
+                                ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                                : 'bg-[var(--surface-subtle)] text-[var(--muted)]'
+                          }`}
+                        >
+                          {item.riskTier}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-num font-semibold text-[var(--text)]">
+                        {item.totalTickets}x
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right font-mono-num font-semibold ${
+                          item.lowRatingCount > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]'
+                        }`}
+                      >
+                        {item.lowRatingCount}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-num font-semibold text-[var(--text)]">
+                        {item.avgRating !== null ? `${item.avgRating.toFixed(2)}★` : '–'}
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right font-mono-num font-semibold ${
+                          item.unresolvedCount > 0 ? 'text-[var(--warning)]' : 'text-[var(--muted)]'
+                        }`}
+                      >
+                        {item.unresolvedCount}
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right font-mono-num font-bold ${
+                          item.slaBreachCount > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]'
+                        }`}
+                      >
+                        {item.slaBreachCount}
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right font-mono-num font-bold ${
+                          item.activeEscalationCount > 0
+                            ? 'text-[var(--danger)]'
+                            : 'text-[var(--muted)]'
+                        }`}
+                      >
+                        {item.activeEscalationCount}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          {item.totalTickets >= 2 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onOpenRepeatCase(item.clientCode, item.clientName, item.tickets);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-semibold text-[var(--text)] hover:border-[var(--warning)] hover:text-[var(--warning)] whitespace-nowrap"
+                            >
+                              <Repeat className="h-3 w-3" />
+                              Repeat
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onFilterClient(item.clientCode);
+                              onClose();
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] whitespace-nowrap"
+                          >
+                            Filter Tabel
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ===== 17. SLA Configuration & National Holidays Modal ===== */
+interface SlaHolidaysModalProps {
+  open: boolean;
+  slaHoursThreshold: number;
+  fuDaysThreshold: number;
+  slaWorkingHoursOnly: boolean;
+  slaHolidays: string[];
+  onSave: (patch: {
+    slaHoursThreshold: number;
+    fuDaysThreshold: number;
+    slaWorkingHoursOnly: boolean;
+    slaHolidays: string[];
+  }) => void;
+  onClose: () => void;
+}
+
+export const SlaHolidaysModal: React.FC<SlaHolidaysModalProps> = ({
+  open,
+  slaHoursThreshold,
+  fuDaysThreshold,
+  slaWorkingHoursOnly,
+  slaHolidays,
+  onSave,
+  onClose,
+}) => {
+  const [hours, setHours] = useState(slaHoursThreshold);
+  const [fuDays, setFuDays] = useState(fuDaysThreshold);
+  const [workOnly, setWorkOnly] = useState(slaWorkingHoursOnly);
+  const [holidays, setHolidays] = useState<string[]>(slaHolidays);
+  const [customDate, setCustomDate] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setHours(slaHoursThreshold);
+    setFuDays(fuDaysThreshold);
+    setWorkOnly(slaWorkingHoursOnly);
+    setHolidays(slaHolidays);
+    setCustomDate('');
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [open, slaHoursThreshold, fuDaysThreshold, slaWorkingHoursOnly, slaHolidays, onClose]);
+
+  if (!open) return null;
+
+  const toggleDate = (iso: string) => {
+    setHolidays((prev) =>
+      prev.includes(iso) ? prev.filter((d) => d !== iso) : [...prev, iso].sort()
+    );
+  };
+
+  const handleAddCustom = () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(customDate)) return;
+    if (!holidays.includes(customDate)) {
+      setHolidays((prev) => [...prev, customDate].sort());
+    }
+    setCustomDate('');
+  };
+
+  const presetLabelsMap = new Map(DEFAULT_SLA_HOLIDAY_PRESETS_2026.map((p) => [p.date, p.label]));
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Pengaturan SLA & Kalender Libur Nasional"
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <CalendarOff className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[var(--text)]">
+                Kalender Libur Nasional &amp; Aturan SLA L1
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                Tanggal libur nasional dikecualikan otomatis saat menghitung jam kerja SLA (Senin–Sabtu
+                08:00–20:00 WIB).
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup pengaturan SLA"
+            className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-xs">
+            <label className="space-y-1">
+              <span className="font-semibold text-[var(--text)]">Batas SLA Prioritas (Jam)</span>
+              <input
+                type="number"
+                min={1}
+                max={168}
+                value={hours}
+                onChange={(e) => setHours(Math.min(168, Math.max(1, Number(e.target.value) || 24)))}
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold text-[var(--text)]">Batas Follow-up Ulang (Hari)</span>
+              <input
+                type="number"
+                min={1}
+                max={30}
+                value={fuDays}
+                onChange={(e) => setFuDays(Math.min(30, Math.max(1, Number(e.target.value) || 2)))}
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </label>
+            <label className="sm:col-span-2 flex cursor-pointer items-center gap-2 pt-1 font-medium text-[var(--text)]">
+              <input
+                type="checkbox"
+                checked={workOnly}
+                onChange={(e) => setWorkOnly(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-[var(--border)]"
+              />
+              <span>Hitung SLA hanya selama jam kerja L1 (Sen–Sab 08:00–20:00 WIB &amp; lewati tanggal libur)</span>
+            </label>
+          </div>
+
+          <div className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[var(--text)]">
+                Preset Hari Libur Nasional Indonesia 2026
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHolidays(
+                      Array.from(
+                        new Set([
+                          ...holidays,
+                          ...DEFAULT_SLA_HOLIDAY_PRESETS_2026.map((p) => p.date),
+                        ])
+                      ).sort()
+                    )
+                  }
+                  className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-semibold text-[var(--accent)] hover:border-[var(--accent)]"
+                >
+                  Pilih Semua 2026
+                </button>
+                {holidays.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setHolidays([])}
+                    className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-medium text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                  >
+                    Kosongkan
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {DEFAULT_SLA_HOLIDAY_PRESETS_2026.map((p) => {
+                const checked = holidays.includes(p.date);
+                return (
+                  <label
+                    key={p.date}
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 transition-colors ${
+                      checked
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50 text-[var(--text)]'
+                        : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)]/50'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleDate(p.date)}
+                      className="h-3.5 w-3.5 rounded border-[var(--border)]"
+                    />
+                    <span className="font-mono-num text-[11px] font-bold">{p.date}</span>
+                    <span className="truncate text-[11px]">{p.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-xs">
+            <div className="font-semibold text-[var(--text)]">
+              Tambah Tanggal Libur / Cuti Bersama Lainnya
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                value={customDate}
+                onChange={(e) => setCustomDate(e.target.value)}
+                aria-label="Tambah tanggal libur manual"
+                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={!customDate}
+                onClick={handleAddCustom}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-45"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah Tanggal
+              </button>
+            </div>
+            {holidays.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {holidays.map((d) => (
+                  <span
+                    key={d}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 font-mono-num text-[11px] font-semibold text-[var(--text)]"
+                  >
+                    {d}
+                    {presetLabelsMap.get(d) ? (
+                      <span className="font-sans text-[10px] font-normal text-[var(--muted)]">
+                        ({presetLabelsMap.get(d)})
+                      </span>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => toggleDate(d)}
+                      aria-label={`Hapus libur ${d}`}
+                      className="text-[var(--muted)] hover:text-[var(--danger)]"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onSave({
+                slaHoursThreshold: hours,
+                fuDaysThreshold: fuDays,
+                slaWorkingHoursOnly: workOnly,
+                slaHolidays: holidays,
+              });
+              onClose();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+          >
+            <Save className="h-3.5 w-3.5" />
+            Simpan Pengaturan ({holidays.length} libur)
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ===== 18. Structured Root Cause & Action Plan Modal ===== */
+interface RootCauseModalProps {
+  row: TicketRow | null;
+  existing: TicketRootCause | null;
+  onSave: (payload: {
+    category: RootCauseCategory;
+    actionPlan: string;
+    internalStatus: RootCauseInternalStatus;
+  }) => void;
+  onRemove?: () => void;
+  onClose: () => void;
+}
+
+export const RootCauseModal: React.FC<RootCauseModalProps> = ({
+  row,
+  existing,
+  onSave,
+  onRemove,
+  onClose,
+}) => {
+  const [category, setCategory] = useState<RootCauseCategory>('Respon Lambat');
+  const [internalStatus, setInternalStatus] = useState<RootCauseInternalStatus>('Terbuka');
+  const [actionPlan, setActionPlan] = useState('');
+
+  useEffect(() => {
+    if (!row) return;
+    if (existing) {
+      setCategory(existing.category);
+      setInternalStatus(existing.internalStatus);
+      setActionPlan(existing.actionPlan || '');
+    } else {
+      setCategory('Respon Lambat');
+      setInternalStatus('Terbuka');
+      setActionPlan('');
+    }
+  }, [row, existing]);
+
+  useEffect(() => {
+    if (!row) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [row, onClose]);
+
+  if (!row) return null;
+
+  const n = ratingOf(row);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Tagging Root Cause & Action Plan"
+        className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Tags className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[var(--text)]">
+                Kategori Masalah &amp; Action Plan · <span className="font-mono-num">{row['Ticket No']}</span>
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                {row['Client Code']} – {row['Client Name']} · Agent: {row['Resolver'] || '–'}
+                {n !== null ? ` · Rating ${n}★` : ''}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup modal root cause"
+            className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          {row['CSAT Answer'] && (
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--text)]">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                Keluhan Distributor (CSAT Answer)
+              </div>
+              <div className="mt-1 leading-relaxed">“{row['CSAT Answer']}”</div>
+            </div>
+          )}
+
+          <div className="space-y-2 text-xs">
+            <div className="font-semibold text-[var(--text)]">Pilih Kategori Masalah Terstruktur</div>
+            <div className="flex flex-wrap gap-1.5">
+              {ROOT_CAUSE_CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategory(cat)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    category === cat
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)] hover:border-[var(--accent)]/60'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2 text-xs">
+            <div className="font-semibold text-[var(--text)]">Progres Perbaikan Internal</div>
+            <div className="grid grid-cols-3 gap-2">
+              {ROOT_CAUSE_INTERNAL_STATUSES.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setInternalStatus(st)}
+                  className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                    internalStatus === st
+                      ? st === 'Selesai'
+                        ? 'border-[var(--success)] bg-[var(--success-soft)] text-[var(--success)]'
+                        : st === 'Dalam Perbaikan'
+                          ? 'border-[var(--warning)] bg-[var(--warning-soft)] text-[var(--warning)]'
+                          : 'border-[var(--danger)] bg-[var(--danger-soft)] text-[var(--danger)]'
+                      : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)] hover:border-[var(--accent)]/50'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="block space-y-1.5 text-xs">
+            <span className="font-semibold text-[var(--text)]">
+              Rencana Tindakan / Pencegahan (Action Plan Internal)
+            </span>
+            <textarea
+              rows={4}
+              value={actionPlan}
+              onChange={(e) => setActionPlan(e.target.value)}
+              placeholder="Mis. Coaching agent untuk SLA respon < 30 menit, eskalasi perbaikan sinkronisasi stok ke tim L2, atau buat panduan singkat ke distributor…"
+              className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-xs leading-relaxed text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
+          <div>
+            {existing && onRemove && (
+              <button
+                type="button"
+                onClick={() => {
+                  onRemove();
+                  onClose();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--danger)]/40 bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Hapus Tag
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onSave({
+                  category,
+                  actionPlan: actionPlan.trim(),
+                  internalStatus,
+                });
+                onClose();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            >
+              <Save className="h-3.5 w-3.5" />
+              Simpan Root Cause
             </button>
           </div>
         </div>

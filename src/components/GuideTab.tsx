@@ -59,11 +59,11 @@ const GUIDE_SECTIONS = [
         <strong>Agent L1</strong>, serta rentang tanggal tiket.
       </>,
       <>
-        <strong>Klaim &amp; Penugasan PIC</strong>: pastikan nama pada lencana{' '}
+        <strong>Klaim, Penugasan &amp; Bagi PIC Otomatis</strong>: pastikan nama pada lencana{' '}
         <strong>PIC Aktif</strong> sudah sesuai, klik <strong>Ambil</strong> / <strong>Lepas</strong>{' '}
-        pada baris tiket atau pilih PIC tujuan untuk membagi antrean kerja, lalu gunakan preset{' '}
-        <strong>Tiket Saya</strong> atau <strong>Belum Diklaim</strong> agar tidak terjadi dobel
-        tindak lanjut.
+        pada baris tiket, atau gunakan tombol <strong>Bagi PIC</strong> di toolbar untuk membagi
+        tiket belum diklaim ke beberapa PIC secara merata otomatis dengan prioritas SLA &amp;
+        rating rendah lebih dulu.
       </>,
       <>
         <strong>Scorecard &amp; Fokus Tugas per Agent L1</strong>: buka panel{' '}
@@ -86,10 +86,11 @@ const GUIDE_SECTIONS = [
         diperlukan.
       </>,
       <>
-        <strong>Jadwal Follow-up / Telepon Ulang</strong>: pada kolom{' '}
+        <strong>Jadwal Follow-up &amp; Notifikasi Live Jatuh Tempo</strong>: pada kolom{' '}
         <strong>Status &amp; Catatan</strong> atau modal hasil panggilan, atur tanggal &amp; jam
         follow-up (<em>Besok 09:00</em>, <em>+2 Hari</em>, atau waktu kustom). Tiket yang jatuh
-        tempo hari ini atau terlewat ditandai lencana warna khusus dan dapat disaring dengan preset{' '}
+        tempo atau terlewat dipantau live setiap 30 detik WIB, memunculkan lencana angka di menu{' '}
+        <strong>Tiket &amp; Kirim WA</strong> serta banner filter cepat{' '}
         <strong>Jatuh Tempo Hari Ini</strong>.
       </>,
       <>
@@ -139,12 +140,24 @@ const GUIDE_SECTIONS = [
         Harian.
       </>,
       <>
-        <strong>Riwayat Aktivitas &amp; SLA Jam Kerja L1</strong>: buka ikon riwayat pada setiap
-        baris tiket untuk melihat log panggilan telepon, kirim WA/Reminder/Email, perubahan
-        status/catatan/jadwal, penugasan PIC, eskalasi, dan opt-out beserta nama pelaku serta
-        evaluasi batas jam <strong>SLA prioritas</strong> rating ≤ 2. Centang{' '}
-        <strong>Jam kerja L1 (Sen–Sab 08–20 WIB)</strong> agar hari Minggu dan jam istirahat
-        malam tidak dihitung sebagai keterlambatan SLA.
+        <strong>Watchlist Distributor Berisiko (Watchlist DT)</strong>: klik tombol{' '}
+        <strong>Watchlist DT</strong> di toolbar untuk memantau peringkat distributor dengan skor
+        risiko tertinggi (<em>Kritis</em>, <em>Perhatian</em>, <em>Pantau</em>) beserta tombol
+        filter tabel dan tinjauan <em>Repeat Case</em>.
+      </>,
+      <>
+        <strong>Tag Kategori Masalah &amp; Action Plan</strong>: gunakan tombol{' '}
+        <strong>Tag Masalah</strong> pada baris tiket untuk memilih kategori akar masalah baku,
+        menulis rencana perbaikan (<em>Action Plan</em>), dan melacak status internal (
+        <em>Terbuka</em>, <em>Dalam Perbaikan</em>, <em>Selesai</em>).
+      </>,
+      <>
+        <strong>Riwayat Aktivitas, SLA Jam Kerja L1 &amp; Kalender Libur Nasional</strong>: buka ikon
+        riwayat pada setiap baris tiket untuk melihat log panggilan, WA/Email, PIC, eskalasi, tag
+        masalah, opt-out, dan evaluasi <strong>SLA prioritas</strong> rating ≤ 2. Gunakan{' '}
+        <strong>Jam kerja L1 (Sen–Sab 08–20 WIB)</strong> serta tombol <strong>Libur SLA</strong>{' '}
+        untuk mengecualikan tanggal merah/cuti bersama Indonesia agar tidak dihitung sebagai
+        keterlambatan SLA.
       </>,
       <>
         <strong>Urutkan, Halaman, Audit Log &amp; Mode Presentasi</strong>: klik judul kolom untuk
@@ -169,9 +182,15 @@ const GUIDE_SECTIONS = [
         progres tindak lanjut selesai, serta tiket yang melewati batas SLA per agent.
       </>,
       <>
-        <strong>Analisis Topik Keluhan &amp; Alasan Rating Rendah</strong>: mengelompokkan topik
-        keluhan terbanyak, grafik tahap bermasalah dari respons form, serta sorotan keluhan dan
-        permintaan ganti agent.
+        <strong>Funnel Konversi Kanal &amp; Kecepatan Tindak Lanjut</strong>: melacak tingkat
+        konversi dari total tiket → dihubungi → mengisi form → selesai, perbandingan performa tiap
+        kanal (<em>WA</em>, <em>Email</em>, <em>Telepon</em>), serta rata-rata kecepatan tindak
+        lanjut.
+      </>,
+      <>
+        <strong>Pareto Kategori Masalah, Topik Keluhan &amp; Alasan Rating Rendah</strong>:
+        merangkum kategori akar masalah &amp; progres Action Plan (Pareto Review), topik keluhan
+        terbanyak, grafik tahap bermasalah dari form respons, serta sorotan permintaan ganti agent.
       </>,
       <>
         <strong>Snapshot &amp; Perbandingan Bulanan</strong>: simpan snapshot metrik periode aktif
@@ -287,13 +306,14 @@ const GUIDE_SECTIONS = [
       <>
         <strong>Export Excel</strong> menghasilkan workbook berisi 3 sheet: <strong>Ringkasan</strong>{' '}
         (mengikuti periode grafik aktif), <strong>Evaluasi CSAT</strong> (lengkap dengan status,
-        catatan, nomor penerima, kanal kirim, PIC penanggung jawab, eskalasi L2, opt-out, serta
-        jawaban form yang cocok), dan <strong>Log Aktivitas Tim</strong>.
+        catatan, nomor penerima, kanal kirim, PIC penanggung jawab, eskalasi L2, kategori masalah,
+        action plan, opt-out, serta jawaban form yang cocok), dan <strong>Log Aktivitas Tim</strong>.
       </>,
       <>
         <strong>Export Audit Log</strong> pada toolbar tabel tiket maupun menu <strong>Data</strong>{' '}
         menghasilkan file Excel terpisah yang merangkum seluruh jejak waktu, nama pelaku, jenis
-        aktivitas, eskalasi, penugasan PIC, dan perubahan status untuk keperluan audit Leader.
+        aktivitas, eskalasi, tag masalah, penugasan PIC, dan perubahan status untuk keperluan audit
+        Leader.
       </>,
     ],
   },
@@ -305,8 +325,9 @@ const GUIDE_SECTIONS = [
       <>
         <strong>Tim Cloud Real-time</strong>: klik tombol <strong>Tim Cloud</strong>, masuk dengan
         akun Google, lalu buat tim baru atau gabung memakai <strong>ID Tim</strong> dan{' '}
-        <strong>Kode Gabung</strong>. Status tindak lanjut, catatan, riwayat aktivitas, template,
-        koreksi nomor, dan dataset tersinkron otomatis antar PIC &amp; Leader.
+        <strong>Kode Gabung</strong>. Status tindak lanjut, catatan, PIC penanggung jawab, jadwal
+        follow-up, eskalasi L2, opt-out, tag masalah, Master Kontak DT, aturan hari libur SLA,
+        template, koreksi nomor, dan dataset tersinkron otomatis antar PIC &amp; Leader.
       </>,
       <>
         <strong>Peran Tim</strong>: <strong>Leader</strong> dapat mengelola identitas tim, kode

@@ -111,7 +111,8 @@ export type TicketActivityType =
   | 'bulk_note'
   | 'assigned'
   | 'escalated'
-  | 'optout_changed';
+  | 'optout_changed'
+  | 'root_cause_updated';
 
 export interface TicketActivityEntry {
   id: string;
@@ -146,6 +147,93 @@ export interface TicketOptOut {
   markedBy?: string;
 }
 
+export type RootCauseCategory =
+  | 'Respon Lambat'
+  | 'Solusi Kurang Tepat'
+  | 'Bug / Error DMS'
+  | 'Komunikasi Agen'
+  | 'Salah Paham Prosedur'
+  | 'Masalah Data / Sinkronisasi'
+  | 'Lainnya';
+
+export type RootCauseInternalStatus = 'Terbuka' | 'Dalam Perbaikan' | 'Selesai';
+
+export interface TicketRootCause {
+  category: RootCauseCategory;
+  actionPlan: string;
+  internalStatus: RootCauseInternalStatus;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface DistributorHealthRow {
+  clientCode: string;
+  clientName: string;
+  totalTickets: number;
+  lowRatingCount: number;
+  avgRating: number | null;
+  unresolvedCount: number;
+  slaBreachCount: number;
+  activeEscalationCount: number;
+  optOutCount: number;
+  formFilledCount: number;
+  riskScore: number;
+  riskTier: 'kritis' | 'perhatian' | 'pantau';
+  latestTicketDate: string;
+  tickets: TicketRow[];
+}
+
+export interface ChannelConversionRow {
+  key: 'wa_initial' | 'wa_followup' | 'phone_call' | 'email';
+  label: string;
+  contactedCount: number;
+  convertedCount: number;
+  conversionRatePct: number;
+}
+
+export interface ChannelFunnelStats {
+  totalTickets: number;
+  contactedTickets: number;
+  respondedTickets: number;
+  resolvedTickets: number;
+  contactRatePct: number;
+  responseRatePct: number;
+  resolveRatePct: number;
+  avgFirstContactHours: number | null;
+  avgFormResponseHours: number | null;
+  channels: ChannelConversionRow[];
+}
+
+export interface RootCauseParetoRow {
+  category: RootCauseCategory;
+  count: number;
+  pct: number;
+  cumulativePct: number;
+  openCount: number;
+  inProgressCount: number;
+  doneCount: number;
+}
+
+export interface FollowUpDueItem {
+  ticketNo: string;
+  clientCode: string;
+  clientName: string;
+  reqName: string;
+  assignee: string;
+  dueStr: string;
+  dueLabel: string;
+  isOverdue: boolean;
+  isToday: boolean;
+  row: TicketRow;
+}
+
+export interface FollowUpDueAlerts {
+  overdue: FollowUpDueItem[];
+  dueToday: FollowUpDueItem[];
+  allDue: FollowUpDueItem[];
+  totalCount: number;
+}
+
 export interface UploadMergeAnalysis {
   fileName: string;
   incomingRows: TicketRow[];
@@ -172,6 +260,9 @@ export interface TeamWorkspaceMeta {
   target: number;
   fuDaysThreshold: number;
   slaHoursThreshold: number;
+  slaWorkingHoursOnly?: boolean;
+  slaHolidays?: string[];
+  clientContacts?: Record<string, ClientContactOverride>;
   template: string;
   tplLow: string;
   tplMid: string;
@@ -213,6 +304,11 @@ export interface TicketCollabState {
   via: '' | 'email';
   phoneOverride: string;
   nameOverride: string;
+  assignee?: string;
+  followUpDue?: string;
+  escalation?: TicketEscalation | null;
+  optOut?: TicketOptOut | null;
+  rootCause?: TicketRootCause | null;
   history: TicketActivityEntry[];
   updatedByUid: string;
   updatedByName: string;

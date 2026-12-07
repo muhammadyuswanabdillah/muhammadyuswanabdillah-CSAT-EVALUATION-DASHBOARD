@@ -7,7 +7,7 @@
 4. **Join Code Verification**: A non-owner user can create their own `/members/{uid}` document only if `role == 'pic'` and `joinCodeUsed` equals the server-side `workspaces/{workspaceId}.joinCode`.
 5. **Immutable Ownership & Identity**: `ownerId`, `workspaceId`, and `createdAt`/`joinedAt` cannot be modified after creation. `updatedByUid` on writes must match `request.auth.uid`.
 6. **Temporal Integrity**: `createdAt`, `joinedAt`, `updatedAt`, and `lastSeenAt` must equal `request.time` (serverTimestamp).
-7. **Volumetric & Schema Guard**: Strict `hasAll` / `hasOnly` on create, `affectedKeys().hasOnly(...)` action branches on update, strict type and `.size()` bounds matching `firebase-blueprint.json`, bounded lists (`history.size() <= 30`, `rows.size() <= 150`), and `isValidId()` regex validation on all path IDs.
+7. **Volumetric & Schema Guard**: Strict `hasAll` / `hasOnly` on create, `affectedKeys().hasOnly(...)` action branches on update, strict type and `.size()` bounds matching `firebase-blueprint.json`, bounded lists (`history.size() <= 30`, `slaHolidays.size() <= 100`, `clientContacts.size() <= 500`, `rows.size() <= 150`), and `isValidId()` regex validation on all path IDs.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must All Return `PERMISSION_DENIED`)
 1. **Unauthenticated Read**: Read `/workspaces/tim-csat-l1` with `request.auth == null`.

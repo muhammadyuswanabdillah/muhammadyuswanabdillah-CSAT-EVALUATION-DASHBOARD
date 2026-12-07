@@ -35,17 +35,23 @@ import {
   ShieldAlert,
   Ban,
   FileSpreadsheet,
+  CalendarOff,
+  Tags,
+  UserCog,
+  Activity,
 } from 'lucide-react';
 import { STATUSES } from '../data/defaults';
 import type {
   BulkNoteMode,
   ClientContactOverride,
+  FollowUpDueAlerts,
   FormResponse,
   RespColMap,
   SortKey,
   TicketActivityEntry,
   TicketEscalation,
   TicketOptOut,
+  TicketRootCause,
   TicketRow,
   TicketStatus,
 } from '../types/csat';
@@ -90,7 +96,10 @@ interface TicketsTabProps {
   teamMemberNames: string[];
   escalations: Record<string, TicketEscalation>;
   optOuts: Record<string, TicketOptOut>;
+  rootCauses: Record<string, TicketRootCause>;
   followUpDue: Record<string, string>;
+  dueAlerts: FollowUpDueAlerts;
+  dueBannerDismissed: boolean;
   history: Record<string, TicketActivityEntry[]>;
   resp: FormResponse[];
   respMap: RespColMap;
@@ -99,6 +108,7 @@ interface TicketsTabProps {
   fuDaysThreshold: number;
   slaHoursThreshold: number;
   slaWorkingHoursOnly: boolean;
+  slaHolidays: string[];
   pageSize: number;
   onChangeSearch: (v: string) => void;
   onChangeRatings: (v: string[]) => void;
@@ -124,6 +134,7 @@ interface TicketsTabProps {
   onAssignTickets: (rowsToUpdate: TicketRow[], assigneeName: string) => void;
   onOpenEscalation: (row: TicketRow) => void;
   onToggleOptOut: (rowsToUpdate: TicketRow[], enable: boolean, reason?: string) => void;
+  onOpenRootCause: (row: TicketRow) => void;
   onOpenHistory: (row: TicketRow) => void;
   onCallDistributor: (idx: number) => void;
   onSendWA: (idx: number) => void;
@@ -138,6 +149,10 @@ interface TicketsTabProps {
   onOpenRepeatCase: (clientCode: string, clientName: string, list: TicketRow[]) => void;
   onOpenDailyDigest: () => void;
   onExportAuditLog: () => void;
+  onOpenAutoDistribute: () => void;
+  onOpenDistributorHealth: () => void;
+  onOpenSlaHolidays: () => void;
+  onDismissDueBanner: () => void;
   onFocusAgentTasks: (agent: string) => void;
 }
 
@@ -164,7 +179,10 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   teamMemberNames,
   escalations,
   optOuts,
+  rootCauses,
   followUpDue,
+  dueAlerts,
+  dueBannerDismissed,
   history,
   resp,
   respMap,
@@ -173,6 +191,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   fuDaysThreshold,
   slaHoursThreshold,
   slaWorkingHoursOnly,
+  slaHolidays,
   pageSize,
   onChangeSearch,
   onChangeRatings,
@@ -198,6 +217,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onAssignTickets,
   onOpenEscalation,
   onToggleOptOut,
+  onOpenRootCause,
   onOpenHistory,
   onCallDistributor,
   onSendWA,
@@ -212,6 +232,10 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onOpenRepeatCase,
   onOpenDailyDigest,
   onExportAuditLog,
+  onOpenAutoDistribute,
+  onOpenDistributorHealth,
+  onOpenSlaHolidays,
+  onDismissDueBanner,
   onFocusAgentTasks,
 }) => {
   const [ratingPopOpen, setRatingPopOpen] = useState(false);
@@ -398,7 +422,8 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     const nSla = rows.filter(
       (r) =>
         !optOuts[r['Ticket No']] &&
-        getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly).breached
+        getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly, slaHolidays)
+          .breached
     ).length;
     const nDueToday = rows.filter((r) => {
       if (optOuts[r['Ticket No']]) return false;
@@ -442,6 +467,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     fuDaysThreshold,
     slaHoursThreshold,
     slaWorkingHoursOnly,
+    slaHolidays,
     followUpDue,
     phones,
     clientContacts,
@@ -482,7 +508,10 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
       if (n !== null && n <= 2) cur.low += 1;
       if (st === 'Belum' || st === 'Dikirim') cur.pending += 1;
       if (st === 'Dibalas' || st === 'Selesai') cur.resolved += 1;
-      if (getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly).breached) {
+      if (
+        getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly, slaHolidays)
+          .breached
+      ) {
         cur.slaBreach += 1;
       }
       if (st !== 'Selesai' && parseFollowUpDueStatus(followUpDue[k])?.isDueOrOverdue) {
@@ -493,7 +522,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     return [...map.values()].sort(
       (a, b) => b.pending - a.pending || b.slaBreach - a.slaBreach || b.total - a.total
     );
-  }, [rows, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly, followUpDue]);
+  }, [rows, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly, slaHolidays, followUpDue]);
 
   const toggleSort = (k: SortKey) => {
     if (sortKey === k) {
@@ -530,6 +559,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     __unassigned: 'Belum Diklaim',
     __escalated: 'Dieskalasi L2',
     __optout: 'Opt-Out',
+    __no_root_cause: 'Belum Tag Root Cause',
   };
   const statusLabel =
     selectedStatuses.length === 0
@@ -625,6 +655,60 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
 
   return (
     <div className="space-y-4">
+      {/* Real-time Follow-up Due Alert Banner */}
+      {dueAlerts.totalCount > 0 && !dueBannerDismissed && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--warning)]/50 bg-[var(--warning-soft)] px-4 py-3 text-xs">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <BellRing className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warning)]" />
+            <div className="min-w-0 space-y-1">
+              <div className="font-bold text-[var(--text)]">
+                Pengingat Follow-up Terjadwal:{' '}
+                <span className="font-mono-num text-[var(--danger)]">
+                  {dueAlerts.overdue.length} terlewat
+                </span>{' '}
+                ·{' '}
+                <span className="font-mono-num text-[var(--warning)]">
+                  {dueAlerts.dueToday.length} jatuh tempo hari ini
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--muted)]">
+                {dueAlerts.allDue.slice(0, 3).map((item) => (
+                  <span key={item.ticketNo} className="font-mono-num">
+                    <strong className="text-[var(--text)]">{item.ticketNo}</strong> (Ka {item.reqName}{' '}
+                    · {item.dueLabel})
+                  </span>
+                ))}
+                {dueAlerts.totalCount > 3 && (
+                  <span>+{dueAlerts.totalCount - 3} jadwal lainnya</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onChangeRatings([]);
+                onChangeStatuses(['__due_today']);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--warning)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 whitespace-nowrap"
+            >
+              <CalendarClock className="h-3.5 w-3.5" />
+              Filter Jatuh Tempo ({dueAlerts.totalCount})
+            </button>
+            <button
+              type="button"
+              onClick={onDismissDueBanner}
+              aria-label="Sembunyikan pengingat jatuh tempo"
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5 text-[var(--muted)] hover:text-[var(--text)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* KPI Metrics Grid */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 lg:grid-cols-5">
         {[
@@ -1198,6 +1282,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                   { val: '__unassigned', label: 'Belum Diklaim PIC' },
                   { val: '__escalated', label: 'Dieskalasi L2/Supervisor' },
                   { val: '__optout', label: 'Opt-Out (Jangan Hubungi)' },
+                  { val: '__no_root_cause', label: 'Belum Tag Root Cause (≤ 3★)' },
                 ].map((item) => {
                   const checked = selectedStatuses.includes(item.val);
                   return (
@@ -1389,15 +1474,44 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="text-[11px] text-[var(--muted)]">
-              Mengikuti pencarian, filter &amp; urutan tabel.
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenDistributorHealth}
+              title="Pantau daftar distributor berisiko tinggi (SLA breach, L2 aktif, rating ≤ 2, & repeat case)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] whitespace-nowrap"
+            >
+              <Activity className="h-3.5 w-3.5" />
+              Watchlist DT
+            </button>
+            <button
+              type="button"
+              onClick={onOpenAutoDistribute}
+              title="Bagikan tiket yang belum diklaim secara otomatis & seimbang ke beberapa PIC tim"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+            >
+              <UserCog className="h-3.5 w-3.5" />
+              Bagi Tugas PIC
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSlaHolidays}
+              title="Atur jam batas SLA, follow-up, dan daftar libur nasional agar dikecualikan dari hitungan jam kerja"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+            >
+              <CalendarOff className="h-3.5 w-3.5" />
+              <span>Libur SLA</span>
+              {slaHolidays.length > 0 && (
+                <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-[var(--accent)]">
+                  {slaHolidays.length}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={onExportAuditLog}
-              title="Unduh file Excel Log Aktivitas Tim lengkap dengan pelaku, waktu, eskalasi, dan opt-out"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+              title="Unduh file Excel Log Aktivitas Tim lengkap dengan pelaku, waktu, eskalasi, opt-out, dan root cause"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
               Export Audit Log
@@ -1406,7 +1520,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
               type="button"
               onClick={onOpenDailyDigest}
               title="Buat ringkasan evaluasi harian siap tempel atau kirim ke grup WhatsApp Leader"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
             >
               <Share2 className="h-3.5 w-3.5" />
               Rekap Harian WA
@@ -1416,7 +1530,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                 type="button"
                 onClick={() => onStartFollowupQueue(fuQueueIndices)}
                 title="Kirim pengingat follow-up WA secara berurutan untuk tiket yang melewati batas hari"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--warning)]/60 bg-[var(--warning-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--warning)] transition-colors hover:border-[var(--warning)] whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--warning)]/60 bg-[var(--warning-soft)] px-3 py-2 text-xs font-semibold text-[var(--warning)] transition-colors hover:border-[var(--warning)] whitespace-nowrap"
               >
                 <Clock className="h-3.5 w-3.5" />
                 Follow-up ulang ({fuQueueIndices.length})
@@ -1813,8 +1927,10 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                   statuses,
                   sent,
                   slaHoursThreshold,
-                  slaWorkingHoursOnly
+                  slaWorkingHoursOnly,
+                  slaHolidays
                 );
+                const rootCause = rootCauses[k];
                 const dueInfo = parseFollowUpDueStatus(followUpDue[k]);
                 const isEditingSchedule = editingScheduleTicketNo === k;
                 const histEntries = history[k] || [];
@@ -1991,7 +2107,50 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                     </td>
 
                     <td className="min-w-[190px] max-w-[260px] px-3 py-3 align-top whitespace-pre-wrap break-words leading-relaxed text-[var(--text)]">
-                      {r['CSAT Answer'] || '–'}
+                      <div>{r['CSAT Answer'] || '–'}</div>
+                      <div className="mt-2">
+                        {rootCause ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenRootCause(r)}
+                            title={
+                              rootCause.actionPlan
+                                ? `Action Plan: ${rootCause.actionPlan}`
+                                : 'Klik untuk ubah Root Cause & Action Plan'
+                            }
+                            className={`inline-flex max-w-full flex-col items-start gap-0.5 rounded-lg border px-2 py-1 text-left transition-colors ${
+                              rootCause.internalStatus === 'Selesai'
+                                ? 'border-[var(--success)]/45 bg-[var(--success-soft)] text-[var(--success)]'
+                                : rootCause.internalStatus === 'Dalam Perbaikan'
+                                  ? 'border-[var(--warning)]/45 bg-[var(--warning-soft)] text-[var(--warning)]'
+                                  : 'border-[var(--danger)]/45 bg-[var(--danger-soft)] text-[var(--danger)]'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold">
+                              <Tags className="h-3 w-3 shrink-0" />
+                              {rootCause.category} · {rootCause.internalStatus}
+                            </span>
+                            {rootCause.actionPlan && (
+                              <span className="line-clamp-2 text-[10px] font-normal text-[var(--text)]">
+                                {rootCause.actionPlan}
+                              </span>
+                            )}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onOpenRootCause(r)}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                              n !== null && n <= 2
+                                ? 'border-[var(--warning)]/50 bg-[var(--warning-soft)]/60 text-[var(--warning)] hover:border-[var(--warning)]'
+                                : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                            }`}
+                          >
+                            <Tags className="h-2.5 w-2.5" />
+                            + Tag Root Cause
+                          </button>
+                        )}
+                      </div>
                     </td>
 
                     <td className="px-3 py-3 align-top whitespace-nowrap">

@@ -5,6 +5,7 @@ import type {
   TicketActivityEntry,
   TicketEscalation,
   TicketOptOut,
+  TicketRootCause,
   TemplateRatings,
   EmailTemplateSettings,
   ThemeSettings,
@@ -59,12 +60,14 @@ export interface DriveDatasetPayload {
     target: number;
     slaHours?: number;
     slaWorkingHoursOnly?: boolean;
+    slaHolidays?: string[];
     followUpDue?: Record<string, string>;
     periodSnapshots?: PeriodSnapshot[];
     clientContacts?: Record<string, ClientContactOverride>;
     assignees?: Record<string, string>;
     escalations?: Record<string, TicketEscalation>;
     optOuts?: Record<string, TicketOptOut>;
+    rootCauses?: Record<string, TicketRootCause>;
     history?: Record<string, TicketActivityEntry[]>;
   };
 }

@@ -31,10 +31,16 @@ import {
   normalizeRespSheetUrl,
 } from '../data/defaults';
 import type {
+  ClientContactOverride,
+  RootCauseCategory,
+  RootCauseInternalStatus,
   TabKey,
   TeamWorkspaceMeta,
   TicketActivityEntry,
   TicketCollabState,
+  TicketEscalation,
+  TicketOptOut,
+  TicketRootCause,
   TicketRow,
   TicketStatus,
   UserWorkspaceBookmark,
@@ -140,6 +146,91 @@ function sanitizeHistory(entries: TicketActivityEntry[]): TicketActivityEntry[] 
   }));
 }
 
+export function sanitizeSlaHolidays(list?: string[]): string[] {
+  if (!Array.isArray(list)) return [];
+  const unique = new Set<string>();
+  list.forEach((d) => {
+    const clean = String(d || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+      unique.add(clean);
+    }
+  });
+  return Array.from(unique).sort().slice(0, 100);
+}
+
+export function sanitizeClientContacts(
+  contacts?: Record<string, ClientContactOverride>
+): Record<string, ClientContactOverride> {
+  if (!contacts || typeof contacts !== 'object') return {};
+  const out: Record<string, ClientContactOverride> = {};
+  const entries = Object.entries(contacts).slice(0, 500);
+  entries.forEach(([rawKey, val]) => {
+    const key = clampStr(rawKey, 64).toUpperCase();
+    if (!key || !val || typeof val !== 'object') return;
+    const cleaned: ClientContactOverride = {};
+    if (val.name) cleaned.name = clampStr(val.name, 120);
+    if (val.phone) cleaned.phone = clampStr(val.phone, 32);
+    if (val.clientName) cleaned.clientName = clampStr(val.clientName, 160);
+    if (val.updatedAt) cleaned.updatedAt = clampStr(val.updatedAt, 40);
+    if (Object.keys(cleaned).length > 0) {
+      out[key] = cleaned;
+    }
+  });
+  return out;
+}
+
+function sanitizeEscalationForFirestore(
+  esc: TicketEscalation | null | undefined,
+  fallbackActor: string
+): TicketEscalation | null {
+  if (!esc) return null;
+  const level = esc.level === 'Supervisor' ? 'Supervisor' : 'L2 DMS';
+  const out: TicketEscalation = {
+    level,
+    reason: clampStr(esc.reason, 2000, ''),
+    escalatedAt: clampStr(esc.escalatedAt, 40, ''),
+    escalatedBy: clampStr(esc.escalatedBy || fallbackActor, 80, ''),
+    resolved: Boolean(esc.resolved),
+  };
+  if (esc.l2Ticket && String(esc.l2Ticket).trim()) {
+    out.l2Ticket = clampStr(esc.l2Ticket, 80);
+  }
+  if (esc.resolvedAt && String(esc.resolvedAt).trim()) {
+    out.resolvedAt = clampStr(esc.resolvedAt, 40);
+  }
+  return out;
+}
+
+function sanitizeOptOutForFirestore(
+  opt: TicketOptOut | null | undefined,
+  fallbackActor: string
+): TicketOptOut | null {
+  if (!opt) return null;
+  return {
+    reason: clampStr(opt.reason, 500, ''),
+    markedAt: clampStr(opt.markedAt, 40, ''),
+    markedBy: clampStr(opt.markedBy || fallbackActor, 80, ''),
+  };
+}
+
+function sanitizeRootCauseForFirestore(
+  rc: TicketRootCause | null | undefined,
+  fallbackActor: string
+): TicketRootCause | null {
+  if (!rc || !String(rc.category || '').trim()) return null;
+  const validStatuses: RootCauseInternalStatus[] = ['Terbuka', 'Dalam Perbaikan', 'Selesai'];
+  const internalStatus: RootCauseInternalStatus = validStatuses.includes(rc.internalStatus)
+    ? rc.internalStatus
+    : 'Terbuka';
+  return {
+    category: clampStr(rc.category, 80, 'Lainnya') as RootCauseCategory,
+    actionPlan: clampStr(rc.actionPlan, 2000, ''),
+    internalStatus,
+    updatedAt: clampStr(rc.updatedAt, 40, ''),
+    updatedBy: clampStr(rc.updatedBy || fallbackActor, 80, ''),
+  };
+}
+
 export async function ensureUserProfile(
   user: User,
   activeWorkspaceId?: string
@@ -240,6 +331,9 @@ export interface CreateWorkspaceInput {
   target: number;
   fuDaysThreshold: number;
   slaHoursThreshold: number;
+  slaWorkingHoursOnly?: boolean;
+  slaHolidays?: string[];
+  clientContacts?: Record<string, ClientContactOverride>;
   template: string;
   tplLow: string;
   tplMid: string;
@@ -255,6 +349,11 @@ export interface CreateWorkspaceInput {
   via: Record<string, string>;
   phones: Record<string, string>;
   names: Record<string, string>;
+  assignees?: Record<string, string>;
+  followUpDue?: Record<string, string>;
+  escalations?: Record<string, TicketEscalation>;
+  optOuts?: Record<string, TicketOptOut>;
+  rootCauses?: Record<string, TicketRootCause>;
   history: Record<string, TicketActivityEntry[]>;
   carryLocalData: boolean;
 }
@@ -300,6 +399,9 @@ export async function createTeamWorkspace(input: CreateWorkspaceInput): Promise<
     target: Math.min(5, Math.max(1, input.target || 4)),
     fuDaysThreshold: Math.min(30, Math.max(1, input.fuDaysThreshold || 2)),
     slaHoursThreshold: Math.min(168, Math.max(1, input.slaHoursThreshold || 24)),
+    slaWorkingHoursOnly: input.slaWorkingHoursOnly !== false,
+    slaHolidays: sanitizeSlaHolidays(input.slaHolidays),
+    clientContacts: input.carryLocalData ? sanitizeClientContacts(input.clientContacts) : {},
     template: clampStr(input.template || DEFAULT_TEMPLATE, 10000),
     tplLow: clampStr(input.tplLow, 10000, ''),
     tplMid: clampStr(input.tplMid, 10000, ''),
@@ -376,7 +478,12 @@ export async function createTeamWorkspace(input: CreateWorkspaceInput): Promise<
       input.via,
       input.phones,
       input.names,
-      input.history
+      input.history,
+      input.assignees,
+      input.followUpDue,
+      input.escalations,
+      input.optOuts,
+      input.rootCauses
     );
     if (touchedTickets.length > 0) {
       await syncTicketStatesBatch(workspaceId, input.user, touchedTickets);
@@ -508,6 +615,15 @@ function parseWorkspaceDoc(id: string, data: Record<string, unknown>): TeamWorks
     target: Number(data.target || 4),
     fuDaysThreshold: Number(data.fuDaysThreshold || 2),
     slaHoursThreshold: Number(data.slaHoursThreshold || 24),
+    slaWorkingHoursOnly:
+      typeof data.slaWorkingHoursOnly === 'boolean' ? data.slaWorkingHoursOnly : undefined,
+    slaHolidays: Array.isArray(data.slaHolidays)
+      ? sanitizeSlaHolidays(data.slaHolidays as string[])
+      : undefined,
+    clientContacts:
+      data.clientContacts && typeof data.clientContacts === 'object'
+        ? sanitizeClientContacts(data.clientContacts as Record<string, ClientContactOverride>)
+        : undefined,
     template: String(data.template || DEFAULT_TEMPLATE),
     tplLow: String(data.tplLow || ''),
     tplMid: String(data.tplMid || ''),
@@ -620,6 +736,20 @@ export function subscribeWorkspace(
           via: data.via === 'email' ? 'email' : '',
           phoneOverride: String(data.phoneOverride || ''),
           nameOverride: String(data.nameOverride || ''),
+          assignee: typeof data.assignee === 'string' ? data.assignee : '',
+          followUpDue: typeof data.followUpDue === 'string' ? data.followUpDue : '',
+          escalation:
+            data.escalation && typeof data.escalation === 'object'
+              ? (data.escalation as TicketEscalation)
+              : null,
+          optOut:
+            data.optOut && typeof data.optOut === 'object'
+              ? (data.optOut as TicketOptOut)
+              : null,
+          rootCause:
+            data.rootCause && typeof data.rootCause === 'object'
+              ? (data.rootCause as TicketRootCause)
+              : null,
           history: Array.isArray(data.history) ? (data.history as TicketActivityEntry[]) : [],
           updatedByUid: String(data.updatedByUid || ''),
           updatedByName: String(data.updatedByName || ''),
@@ -668,6 +798,11 @@ export interface TicketSyncInput {
   via: '' | 'email';
   phoneOverride: string;
   nameOverride: string;
+  assignee?: string;
+  followUpDue?: string;
+  escalation?: TicketEscalation | null;
+  optOut?: TicketOptOut | null;
+  rootCause?: TicketRootCause | null;
   history: TicketActivityEntry[];
 }
 
@@ -681,7 +816,12 @@ export function collectTouchedTickets(
   via: Record<string, string>,
   phones: Record<string, string>,
   names: Record<string, string>,
-  history: Record<string, TicketActivityEntry[]>
+  history: Record<string, TicketActivityEntry[]>,
+  assignees: Record<string, string> = {},
+  followUpDue: Record<string, string> = {},
+  escalations: Record<string, TicketEscalation> = {},
+  optOuts: Record<string, TicketOptOut> = {},
+  rootCauses: Record<string, TicketRootCause> = {}
 ): TicketSyncInput[] {
   const seen = new Set<string>();
   const out: TicketSyncInput[] = [];
@@ -693,6 +833,11 @@ export function collectTouchedTickets(
     ...Object.keys(via),
     ...Object.keys(phones),
     ...Object.keys(names),
+    ...Object.keys(assignees),
+    ...Object.keys(followUpDue),
+    ...Object.keys(escalations),
+    ...Object.keys(optOuts),
+    ...Object.keys(rootCauses),
     ...Object.keys(history),
   ]);
 
@@ -705,6 +850,11 @@ export function collectTouchedTickets(
     const v = via[ticketNo] === 'email' ? 'email' : '';
     const ph = phones[ticketNo] || '';
     const nm = names[ticketNo] || '';
+    const assignee = assignees[ticketNo] || '';
+    const fu = followUpDue[ticketNo] || '';
+    const esc = escalations[ticketNo] || null;
+    const opt = optOuts[ticketNo] || null;
+    const rc = rootCauses[ticketNo] || null;
     const hist = history[ticketNo] || [];
 
     if (
@@ -714,6 +864,11 @@ export function collectTouchedTickets(
       v !== '' ||
       ph !== '' ||
       nm !== '' ||
+      assignee !== '' ||
+      fu !== '' ||
+      esc !== null ||
+      opt !== null ||
+      rc !== null ||
       hist.length > 0
     ) {
       out.push({
@@ -724,6 +879,11 @@ export function collectTouchedTickets(
         via: v,
         phoneOverride: ph,
         nameOverride: nm,
+        assignee,
+        followUpDue: fu,
+        escalation: esc,
+        optOut: opt,
+        rootCause: rc,
         history: hist,
       });
     }
@@ -757,6 +917,11 @@ export async function syncTicketStatesBatch(
         via: item.via === 'email' ? 'email' : '',
         phoneOverride: clampStr(item.phoneOverride, 32, ''),
         nameOverride: clampStr(item.nameOverride, 120, ''),
+        assignee: clampStr(item.assignee || '', 80, ''),
+        followUpDue: clampStr(item.followUpDue || '', 32, ''),
+        escalation: sanitizeEscalationForFirestore(item.escalation, displayName),
+        optOut: sanitizeOptOutForFirestore(item.optOut, displayName),
+        rootCause: sanitizeRootCauseForFirestore(item.rootCause, displayName),
         history: sanitizeHistory(item.history),
         updatedAt: serverTimestampLite(),
         updatedByUid: user.uid,
@@ -859,6 +1024,9 @@ export async function syncWorkspaceSettings(
     target: number;
     fuDaysThreshold: number;
     slaHoursThreshold: number;
+    slaWorkingHoursOnly: boolean;
+    slaHolidays: string[];
+    clientContacts: Record<string, ClientContactOverride>;
     template: string;
     tplLow: string;
     tplMid: string;
@@ -896,6 +1064,15 @@ export async function syncWorkspaceSettings(
   }
   if (patch.slaHoursThreshold !== undefined) {
     payload.slaHoursThreshold = Math.min(168, Math.max(1, patch.slaHoursThreshold));
+  }
+  if (patch.slaWorkingHoursOnly !== undefined) {
+    payload.slaWorkingHoursOnly = Boolean(patch.slaWorkingHoursOnly);
+  }
+  if (patch.slaHolidays !== undefined) {
+    payload.slaHolidays = sanitizeSlaHolidays(patch.slaHolidays);
+  }
+  if (patch.clientContacts !== undefined) {
+    payload.clientContacts = sanitizeClientContacts(patch.clientContacts);
   }
   if (patch.template !== undefined) payload.template = clampStr(patch.template, 10000, '');
   if (patch.tplLow !== undefined) payload.tplLow = clampStr(patch.tplLow, 10000, '');
