@@ -39,6 +39,8 @@ import {
   Tags,
   UserCog,
   Activity,
+  Sparkles,
+  Bell,
 } from 'lucide-react';
 import {
   ROOT_CAUSE_CATEGORIES,
@@ -176,6 +178,11 @@ interface TicketsTabProps {
   onDismissDueBanner: () => void;
   onFocusAgentTasks: (agent: string) => void;
   onFocusPicTasks: (pic: string) => void;
+  browserNotifEnabled: boolean;
+  onToggleBrowserNotif: () => void;
+  onOpenEscalationMonitor: () => void;
+  onAutoTagRootCauses: (rowsToTag: TicketRow[]) => void;
+  onExportScorecard: () => void;
 }
 
 export const TicketsTab: React.FC<TicketsTabProps> = ({
@@ -267,6 +274,11 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onDismissDueBanner,
   onFocusAgentTasks,
   onFocusPicTasks,
+  browserNotifEnabled,
+  onToggleBrowserNotif,
+  onOpenEscalationMonitor,
+  onAutoTagRootCauses,
+  onExportScorecard,
 }) => {
   const [ratingPopOpen, setRatingPopOpen] = useState(false);
   const [statusPopOpen, setStatusPopOpen] = useState(false);
@@ -629,6 +641,15 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     ]
   );
 
+  const untaggedLowForAutoTag = useMemo(
+    () =>
+      rows.filter((r) => {
+        const n = ratingOf(r);
+        return n !== null && n <= 3 && !rootCauses[r['Ticket No']]?.category;
+      }),
+    [rows, rootCauses]
+  );
+
   const toggleSort = (k: SortKey) => {
     if (sortKey === k) {
       if (sortDir === 1) onChangeSort(k, -1);
@@ -928,28 +949,28 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                   </button>
                 </div>
 
-                {scorecardTab === 'pic' && (
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    {picWorkload.unassignedPending > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (selectedPic === '__unassigned') {
-                            onChangePicFilter('');
-                          } else {
-                            onFocusPicTasks('__unassigned');
-                          }
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                          selectedPic === '__unassigned'
-                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
-                            : 'border-[var(--warning)]/50 bg-[var(--warning-soft)] text-[var(--warning)] hover:border-[var(--warning)]'
-                        }`}
-                      >
-                        Belum Diklaim: <span className="font-mono-num">{picWorkload.unassignedPending}</span>{' '}
-                        antrean ({picWorkload.unassignedSlaBreach} SLA)
-                      </button>
-                    )}
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {scorecardTab === 'pic' && picWorkload.unassignedPending > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedPic === '__unassigned') {
+                          onChangePicFilter('');
+                        } else {
+                          onFocusPicTasks('__unassigned');
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                        selectedPic === '__unassigned'
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                          : 'border-[var(--warning)]/50 bg-[var(--warning-soft)] text-[var(--warning)] hover:border-[var(--warning)]'
+                      }`}
+                    >
+                      Belum Diklaim: <span className="font-mono-num">{picWorkload.unassignedPending}</span>{' '}
+                      antrean ({picWorkload.unassignedSlaBreach} SLA)
+                    </button>
+                  )}
+                  {scorecardTab === 'pic' && (
                     <button
                       type="button"
                       onClick={onOpenAutoDistribute}
@@ -958,8 +979,17 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                       <UserCog className="h-3 w-3" />
                       Bagi Tugas PIC
                     </button>
-                  </div>
-                )}
+                  )}
+                  <button
+                    type="button"
+                    onClick={onExportScorecard}
+                    title="Unduh file Excel berisi Scorecard Agent L1 & Leaderboard Beban PIC"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                  >
+                    <FileSpreadsheet className="h-3 w-3" />
+                    Export Scorecard (.xlsx)
+                  </button>
+                </div>
               </div>
 
               {scorecardTab === 'agent' ? (
@@ -1802,6 +1832,20 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
               />
               <span>Jam kerja L1 (Sen–Sab 08–20 WIB)</span>
             </label>
+
+            <button
+              type="button"
+              onClick={onToggleBrowserNotif}
+              title="Aktifkan notifikasi desktop browser saat jadwal follow-up jatuh tempo atau respons Google Form baru masuk"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                browserNotifEnabled
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Bell className="h-3 w-3" />
+              <span>{browserNotifEnabled ? 'Notif Desktop: ON' : 'Notif Desktop'}</span>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1819,6 +1863,31 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                 </span>
               )}
             </button>
+            <button
+              type="button"
+              onClick={onOpenEscalationMonitor}
+              title="Pantau seluruh eskalasi L2 / Supervisor, aging kasus, salin brief pengingat, dan tandai selesai 1-klik"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] whitespace-nowrap"
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              <span>Monitor L2</span>
+              {kpis.nEscalated > 0 && (
+                <span className="rounded bg-[var(--danger-soft)] px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-[var(--danger)]">
+                  {kpis.nEscalated}
+                </span>
+              )}
+            </button>
+            {untaggedLowForAutoTag.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onAutoTagRootCauses(untaggedLowForAutoTag)}
+                title="Deteksi & isi otomatis kategori akar masalah berdasarkan kata kunci keluhan untuk tiket rating ≤ 3★ yang belum di-tag"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/45 bg-[var(--accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] whitespace-nowrap"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Auto-Tag Masalah ({untaggedLowForAutoTag.length})</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenDistributorHealth}

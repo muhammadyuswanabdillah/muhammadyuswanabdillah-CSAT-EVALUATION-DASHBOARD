@@ -70,7 +70,8 @@ const GUIDE_SECTIONS = [
         <strong>Scorecard &amp; Leaderboard PIC</strong> di atas filter untuk melihat ringkasan
         tiket per Agent L1 atau beralih ke tab <strong>Leaderboard &amp; Beban PIC</strong> guna
         memantau antrean aktif, tingkat tuntas, lewat SLA, FU terlewat, dan eskalasi tiap PIC, lalu
-        klik <strong>Fokus Antrean PIC</strong> atau <strong>Fokus Tugas</strong>.
+        klik <strong>Fokus Antrean PIC</strong>, <strong>Fokus Tugas</strong>, atau{' '}
+        <strong>Export Scorecard (.xlsx)</strong> untuk mengunduh laporan 2 sheet ke Excel.
       </>,
       <>
         <strong>Aksi Massal</strong>: centang beberapa tiket sekaligus untuk mengubah status secara
@@ -130,11 +131,12 @@ const GUIDE_SECTIONS = [
         Pareto root cause, lewat SLA, dan daftar prioritas siap kirim ke grup WhatsApp.
       </>,
       <>
-        <strong>Eskalasi Kasus Kritis ke L2 / Supervisor</strong>: klik tombol{' '}
+        <strong>Eskalasi Kasus Kritis ke L2 / Supervisor &amp; Monitor L2</strong>: klik tombol{' '}
         <strong>Eskalasi L2</strong> di baris tiket untuk menyusun ringkasan kronologi otomatis
-        (rating, kontak, riwayat telepon/WA, dan isi form terakhir), mengirimnya langsung ke L2 DMS
-        atau Supervisor via WA/Email/Salin, serta menandai status <em>L2 Selesai</em> saat kasus
-        tuntas.
+        (rating, kontak, riwayat telepon/WA, dan isi form terakhir) dan mengirimnya ke L2 DMS atau
+        Supervisor, serta klik tombol <strong>Monitor L2</strong> di toolbar tabel untuk memantau
+        seluruh eskalasi aktif/selesai, aging kasus (≥24 jam / ≥48 jam), salin brief pengingat,
+        maupun menandai <em>L2 Selesai</em> dalam 1 klik.
       </>,
       <>
         <strong>Penanda Opt-Out (Jangan Hubungi Lagi)</strong>: aktifkan toggle{' '}
@@ -150,17 +152,19 @@ const GUIDE_SECTIONS = [
         filter tabel dan tinjauan <em>Repeat Case</em>.
       </>,
       <>
-        <strong>Tag Kategori Masalah &amp; Action Plan</strong>: gunakan tombol{' '}
-        <strong>Tag Masalah</strong> pada baris tiket (atau serentak lewat Aksi Massal) untuk
-        memilih kategori akar masalah baku, menulis rencana perbaikan (<em>Action Plan</em>), dan
-        melacak status internal (<em>Terbuka</em>, <em>Dalam Perbaikan</em>, <em>Selesai</em>).
+        <strong>Saran &amp; Auto-Tag Kategori Masalah + Action Plan</strong>: gunakan tombol{' '}
+        <strong>Tag Masalah</strong> pada baris tiket (lengkap dengan deteksi{' '}
+        <em>Saran Otomatis</em> berdasar kata kunci keluhan) maupun tombol{' '}
+        <strong>Auto-Tag Masalah</strong> di toolbar untuk menandai banyak tiket rating ≤ 3★ yang
+        belum di-tag dalam 1 klik, menulis <em>Action Plan</em>, dan melacak status perbaikan.
       </>,
       <>
-        <strong>Riwayat Aktivitas, SLA Berjenjang R1/R2 &amp; Kalender Libur Nasional</strong>: atur
-        batas SLA lebih ketat untuk <strong>Rating 1★ (SLA R1)</strong> dan{' '}
-        <strong>Rating 2★ (SLA R2)</strong> di toolbar atau tombol <strong>Libur SLA</strong>.
-        Aktifkan <strong>Jam kerja L1 (Sen–Sab 08–20 WIB)</strong> serta tandai hari libur
-        nasional Indonesia agar dikecualikan dari keterlambatan SLA.
+        <strong>Notifikasi Desktop, SLA Berjenjang R1/R2 &amp; Kalender Libur Nasional</strong>:
+        aktifkan tombol <strong>Notif Desktop</strong> di opsi toolbar agar browser memberi
+        notifikasi desktop saat jadwal follow-up jatuh tempo atau respons Google Form baru masuk;
+        atur batas SLA terpisah <strong>Rating 1★ (SLA R1)</strong> dan{' '}
+        <strong>Rating 2★ (SLA R2)</strong>, aktifkan <strong>Jam kerja L1</strong>, serta tandai
+        hari libur nasional agar dikecualikan dari keterlambatan SLA.
       </>,
       <>
         <strong>Urutkan, Halaman, Audit Log &amp; Mode Presentasi</strong>: klik judul kolom untuk
@@ -267,7 +271,9 @@ const GUIDE_SECTIONS = [
       </>,
       <>
         Klik <strong>Simpan template</strong> untuk menyimpan perubahan (otomatis ikut tersinkron ke
-        Tim Cloud jika terhubung), atau gunakan <strong>Kembalikan bawaan</strong>.
+        Tim Cloud jika terhubung), atau gunakan <strong>Kembalikan bawaan</strong>. Di bagian bawah
+        tab ini tersedia pula panel kelola <strong>Pustaka Balasan Cepat WA</strong> untuk menambah,
+        menyunting, menghapus, dan menyinkronkan snippet cepat ke Tim Cloud.
       </>,
     ],
   },
@@ -313,10 +319,11 @@ const GUIDE_SECTIONS = [
         action plan, opt-out, serta jawaban form yang cocok), dan <strong>Log Aktivitas Tim</strong>.
       </>,
       <>
-        <strong>Export Audit Log</strong> pada toolbar tabel tiket maupun menu <strong>Data</strong>{' '}
-        menghasilkan file Excel terpisah yang merangkum seluruh jejak waktu, nama pelaku, jenis
-        aktivitas, eskalasi, tag masalah, penugasan PIC, dan perubahan status untuk keperluan audit
-        Leader.
+        <strong>Export Audit Log</strong> &amp; <strong>Export Scorecard (.xlsx)</strong>: tombol{' '}
+        <strong>Export Audit Log</strong> mengunduh jejak aktivitas tim untuk audit Leader, sedangkan{' '}
+        <strong>Export Scorecard (.xlsx)</strong> di panel Scorecard menghasilkan file Excel 2 sheet
+        berisi evaluasi performa tiap <strong>Agent L1</strong> dan{' '}
+        <strong>Leaderboard Beban PIC</strong>.
       </>,
     ],
   },

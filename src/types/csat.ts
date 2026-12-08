@@ -271,6 +271,7 @@ export interface TeamWorkspaceMeta {
   tplReminder?: string;
   tplEmailSubject: string;
   tplEmailBody: string;
+  quickSnippets?: QuickWaSnippet[];
   formUrl?: string;
   respUrl: string;
   updatedAt?: Date | null;
@@ -373,3 +374,23 @@ export interface QuickWaSnippet {
   text: string;
 }
 
+export interface EscalationMonitorItem {
+  ticketNo: string;
+  clientCode: string;
+  clientName: string;
+  reqName: string;
+  assignee: string;
+  status: TicketStatus;
+  rating: number | null;
+  escalation: TicketEscalation;
+  elapsedHours: number | null;
+  elapsedLabel: string;
+  isOver24h: boolean;
+  isOver48h: boolean;
+  row: TicketRow;
+}
+
+export interface RootCauseSuggestion {
+  category: RootCauseCategory;
+  reason: string;
+}

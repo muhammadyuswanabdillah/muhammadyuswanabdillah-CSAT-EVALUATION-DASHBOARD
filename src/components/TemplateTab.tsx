@@ -11,6 +11,10 @@ import {
   BellRing,
   Link2,
   ExternalLink,
+  Zap,
+  Plus,
+  Trash2,
+  Pencil,
 } from 'lucide-react';
 import {
   DEFAULT_EMAIL_BODY,
@@ -20,6 +24,7 @@ import {
   DEFAULT_TEMPLATE,
   FORM_URL,
   GROUP_LABELS,
+  QUICK_WA_SNIPPETS,
   TEMPLATE_VARS,
   isValidFormUrl,
   normalizeFormUrl,
@@ -27,6 +32,7 @@ import {
 import type {
   ClientContactOverride,
   EmailTemplateSettings,
+  QuickWaSnippet,
   TemplateGroup,
   TemplateRatings,
   TicketRow,
@@ -52,10 +58,12 @@ interface TemplateTabProps {
   tplFollowup: string;
   tplReminder: string;
   tplEmail: EmailTemplateSettings;
+  quickSnippets: QuickWaSnippet[];
   formUrl: string;
   truncateCase: boolean;
   maxCaseLen: number;
   onSaveTemplate: (group: TemplateGroup, text: string, emailSubject?: string) => void;
+  onSaveQuickSnippets: (next: QuickWaSnippet[]) => void;
   onSaveFormUrl: (nextUrl: string) => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
 }
@@ -71,10 +79,12 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
   tplFollowup,
   tplReminder,
   tplEmail,
+  quickSnippets,
   formUrl,
   truncateCase,
   maxCaseLen,
   onSaveTemplate,
+  onSaveQuickSnippets,
   onSaveFormUrl,
   onNotify,
 }) => {
@@ -93,6 +103,11 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
   const [formUrlDraft, setFormUrlDraft] = useState<string>(() => formUrl);
   const [activeField, setActiveField] = useState<'subject' | 'body'>('body');
   const [sampleIdx, setSampleIdx] = useState<number>(0);
+
+  // Custom Quick WA Snippets state
+  const [editingSnippetId, setEditingSnippetId] = useState<string | null>(null);
+  const [snipLabelDraft, setSnipLabelDraft] = useState('');
+  const [snipTextDraft, setSnipTextDraft] = useState('');
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const subjectInputRef = useRef<HTMLInputElement | null>(null);
@@ -277,6 +292,69 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
       return 'Dipakai saat menekan tombol Follow-up Email (jika nomor WA bermasalah/kosong dan alamat email tersedia).';
     }
     return `Khusus ${GROUP_LABELS[group]}. Kosongkan lalu Simpan untuk kembali memakai template umum.`;
+  };
+
+  const handleStartNewSnippet = () => {
+    setEditingSnippetId('__new__');
+    setSnipLabelDraft('');
+    setSnipTextDraft('');
+  };
+
+  const handleStartEditSnippet = (snip: QuickWaSnippet) => {
+    setEditingSnippetId(snip.id);
+    setSnipLabelDraft(snip.label);
+    setSnipTextDraft(snip.text);
+  };
+
+  const handleCommitSnippet = () => {
+    const cleanLabel = snipLabelDraft.trim().slice(0, 60);
+    const cleanText = snipTextDraft.trim().slice(0, 2000);
+    if (!cleanLabel || !cleanText) {
+      onNotify('Nama dan isi cuplikan cepat tidak boleh kosong', 'warning');
+      return;
+    }
+    if (editingSnippetId === '__new__') {
+      if (quickSnippets.length >= 30) {
+        onNotify('Maksimal 30 cuplikan cepat WA dalam pustaka', 'warning');
+        return;
+      }
+      const next: QuickWaSnippet[] = [
+        ...quickSnippets,
+        {
+          id: `custom_${Date.now().toString(36)}`,
+          label: cleanLabel,
+          text: cleanText,
+        },
+      ];
+      onSaveQuickSnippets(next);
+      onNotify(`Cuplikan "${cleanLabel}" ditambahkan`, 'success');
+    } else if (editingSnippetId) {
+      const next = quickSnippets.map((s) =>
+        s.id === editingSnippetId ? { ...s, label: cleanLabel, text: cleanText } : s
+      );
+      onSaveQuickSnippets(next);
+      onNotify(`Cuplikan "${cleanLabel}" diperbarui`, 'success');
+    }
+    setEditingSnippetId(null);
+    setSnipLabelDraft('');
+    setSnipTextDraft('');
+  };
+
+  const handleDeleteSnippet = (id: string, label: string) => {
+    const next = quickSnippets.filter((s) => s.id !== id);
+    onSaveQuickSnippets(next);
+    if (editingSnippetId === id) {
+      setEditingSnippetId(null);
+      setSnipLabelDraft('');
+      setSnipTextDraft('');
+    }
+    onNotify(`Cuplikan "${label}" dihapus`, 'info');
+  };
+
+  const handleResetSnippets = () => {
+    onSaveQuickSnippets(QUICK_WA_SNIPPETS);
+    setEditingSnippetId(null);
+    onNotify('Pustaka balasan cepat WA dikembalikan ke bawaan', 'success');
   };
 
   return (
@@ -603,6 +681,179 @@ export const TemplateTab: React.FC<TemplateTabProps> = ({
         </div>
       </div>
       </div>
+
+      {/* Pustaka Balasan Cepat WA Kustom (v3.2) */}
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] pb-3">
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Zap className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-[var(--text)]">
+                  Pustaka Balasan Cepat WA (Quick Snippets)
+                </h2>
+                <span className="rounded bg-[var(--surface-subtle)] px-2 py-0.5 font-mono-num text-[11px] font-semibold text-[var(--muted)]">
+                  {quickSnippets.length} / 30
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                Muncul sebagai tombol sisipan cepat di modal <strong>Preview &amp; Kirim WA</strong>. Mendukung variabel{' '}
+                <code className="rounded bg-[var(--surface-subtle)] px-1 py-0.5 font-mono-num text-[11px] text-[var(--accent)]">
+                  {'{nama}'}
+                </code>
+                ,{' '}
+                <code className="rounded bg-[var(--surface-subtle)] px-1 py-0.5 font-mono-num text-[11px] text-[var(--accent)]">
+                  {'{tiket}'}
+                </code>
+                ,{' '}
+                <code className="rounded bg-[var(--surface-subtle)] px-1 py-0.5 font-mono-num text-[11px] text-[var(--accent)]">
+                  {'{dt_name}'}
+                </code>
+                , dan{' '}
+                <code className="rounded bg-[var(--surface-subtle)] px-1 py-0.5 font-mono-num text-[11px] text-[var(--accent)]">
+                  {'{link_form}'}
+                </code>
+                .
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleResetSnippets}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset Bawaan
+            </button>
+            <button
+              type="button"
+              onClick={handleStartNewSnippet}
+              disabled={quickSnippets.length >= 30}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-45 whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Tambah Cuplikan
+            </button>
+          </div>
+        </div>
+
+        {editingSnippetId !== null && (
+          <div className="rounded-xl border border-[var(--accent)]/40 bg-[var(--surface-subtle)] p-4 space-y-3">
+            <div className="text-xs font-bold text-[var(--accent)]">
+              {editingSnippetId === '__new__' ? 'Tambah Cuplikan Baru' : 'Edit Cuplikan Cepat WA'}
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="block space-y-1 text-xs">
+                <span className="font-semibold text-[var(--text)]">Nama Tombol (maks. 60 karakter)</span>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={snipLabelDraft}
+                  onChange={(e) => setSnipLabelDraft(e.target.value)}
+                  placeholder="Mis. Eskalasi L2 Sedang Diproses"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                />
+              </label>
+              <label className="block space-y-1 text-xs sm:col-span-2">
+                <span className="font-semibold text-[var(--text)]">Isi Teks Balasan Cepat (maks. 2000 karakter)</span>
+                <textarea
+                  rows={3}
+                  maxLength={2000}
+                  value={snipTextDraft}
+                  onChange={(e) => setSnipTextDraft(e.target.value)}
+                  placeholder="Mis. Halo Ka {nama}, kendala pada tiket {tiket} sedang ditangani tim L2 DMS kami..."
+                  className="w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5 font-mono-num text-xs leading-relaxed text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                />
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-[var(--muted)]">Sisipkan variabel:</span>
+                {(['nama', 'tiket', 'dt_code', 'dt_name', 'link_form'] as const).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setSnipTextDraft((prev) => `${prev}{${v}}`)}
+                    className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono-num text-[11px] font-medium text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  >
+                    {`{${v}}`}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingSnippetId(null);
+                    setSnipLabelDraft('');
+                    setSnipTextDraft('');
+                  }}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--muted)] hover:text-[var(--text)]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCommitSnippet}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Simpan Cuplikan
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {quickSnippets.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[var(--border)] py-8 text-center text-xs text-[var(--muted)]">
+            Belum ada cuplikan cepat tersimpan. Klik <strong>Tambah Cuplikan</strong> atau <strong>Reset Bawaan</strong>.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+            {quickSnippets.map((snip) => (
+              <div
+                key={snip.id}
+                className="flex flex-col justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-xs font-bold text-[var(--text)]">{snip.label}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditSnippet(snip)}
+                        title="Edit cuplikan"
+                        aria-label={`Edit cuplikan ${snip.label}`}
+                        className="rounded border border-[var(--border)] bg-[var(--surface)] p-1 text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSnippet(snip.id, snip.label)}
+                        title="Hapus cuplikan"
+                        aria-label={`Hapus cuplikan ${snip.label}`}
+                        className="rounded border border-[var(--border)] bg-[var(--surface)] p-1 text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <p className="line-clamp-3 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[var(--muted)]">
+                    {snip.text}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
+

@@ -40,6 +40,7 @@ import {
   Download,
   Zap,
   CalendarClock,
+  Sparkles,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import {
@@ -58,6 +59,7 @@ import type {
   EscalationLevel,
   FollowUpAgendaBucket,
   FormResponse,
+  QuickWaSnippet,
   RespColMap,
   RootCauseCategory,
   RootCauseInternalStatus,
@@ -80,6 +82,7 @@ import {
   fmtDate,
   formatKB,
   getDefaultFollowUpSlotIso,
+  getEscalationMonitorItems,
   getFollowUpAgendaItems,
   getStorageStats,
   getTicketSlaInfo,
@@ -94,6 +97,7 @@ import {
   shiftFollowUpIso,
   splitTahap,
   statusOf,
+  suggestRootCauseCategory,
   validPhone,
 } from '../utils/csatHelpers';
 import { CsatGauge } from './CsatGauge';
@@ -106,6 +110,7 @@ interface PreviewQueueModalProps {
   mode?: 'initial' | 'followup' | 'reminder';
   initialText: string;
   initialPhone: string;
+  quickSnippets?: QuickWaSnippet[];
   onClose: () => void;
   onSavePhone: (row: TicketRow, phone: string) => boolean;
   onResetTemplate: (row: TicketRow) => string;
@@ -121,6 +126,7 @@ export const PreviewQueueModal: React.FC<PreviewQueueModalProps> = ({
   mode = 'initial',
   initialText,
   initialPhone,
+  quickSnippets,
   onClose,
   onSavePhone,
   onResetTemplate,
@@ -266,17 +272,19 @@ export const PreviewQueueModal: React.FC<PreviewQueueModalProps> = ({
               </div>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {QUICK_WA_SNIPPETS.map((snip) => (
-                <button
-                  key={snip.id}
-                  type="button"
-                  onClick={() => handleApplySnippet(snip.text)}
-                  title={snip.text}
-                  className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
-                >
-                  + {snip.label}
-                </button>
-              ))}
+              {(quickSnippets && quickSnippets.length > 0 ? quickSnippets : QUICK_WA_SNIPPETS).map(
+                (snip) => (
+                  <button
+                    key={snip.id}
+                    type="button"
+                    onClick={() => handleApplySnippet(snip.text)}
+                    title={snip.text}
+                    className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                  >
+                    + {snip.label}
+                  </button>
+                )
+              )}
             </div>
           </div>
 
@@ -3568,6 +3576,11 @@ export const RootCauseModal: React.FC<RootCauseModalProps> = ({
   const [internalStatus, setInternalStatus] = useState<RootCauseInternalStatus>('Terbuka');
   const [actionPlan, setActionPlan] = useState('');
 
+  const suggestion = React.useMemo(
+    () => (row ? suggestRootCauseCategory(row) : null),
+    [row]
+  );
+
   useEffect(() => {
     if (!row) return;
     if (existing) {
@@ -3575,11 +3588,11 @@ export const RootCauseModal: React.FC<RootCauseModalProps> = ({
       setInternalStatus(existing.internalStatus);
       setActionPlan(existing.actionPlan || '');
     } else {
-      setCategory('Respon Lambat');
+      setCategory(suggestion ? suggestion.category : 'Respon Lambat');
       setInternalStatus('Terbuka');
       setActionPlan('');
     }
-  }, [row, existing]);
+  }, [row, existing, suggestion]);
 
   useEffect(() => {
     if (!row) return;
@@ -3639,6 +3652,27 @@ export const RootCauseModal: React.FC<RootCauseModalProps> = ({
                 Keluhan Distributor (CSAT Answer)
               </div>
               <div className="mt-1 leading-relaxed">“{row['CSAT Answer']}”</div>
+            </div>
+          )}
+
+          {suggestion && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="inline-flex items-center gap-1.5 font-bold text-[var(--accent)]">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span>Saran Otomatis: {suggestion.category}</span>
+                </div>
+                <p className="text-[11px] leading-relaxed text-[var(--text)]">{suggestion.reason}</p>
+              </div>
+              {category !== suggestion.category && (
+                <button
+                  type="button"
+                  onClick={() => setCategory(suggestion.category)}
+                  className="rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] whitespace-nowrap shrink-0"
+                >
+                  Terapkan Saran
+                </button>
+              )}
             </div>
           )}
 
@@ -4075,6 +4109,326 @@ export const FollowUpAgendaModal: React.FC<FollowUpAgendaModalProps> = ({
                       className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5 text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ===== 20. Centralized L2 / Supervisor Escalation Monitor Modal (v3.2) ===== */
+interface EscalationMonitorModalProps {
+  open: boolean;
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  escalations: Record<string, TicketEscalation>;
+  names: Record<string, string>;
+  clientContacts: Record<string, ClientContactOverride>;
+  assignees: Record<string, string>;
+  onToggleResolve: (row: TicketRow) => void;
+  onEditEscalation: (row: TicketRow) => void;
+  onNotify: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
+  onClose: () => void;
+}
+
+export const EscalationMonitorModal: React.FC<EscalationMonitorModalProps> = ({
+  open,
+  rows,
+  statuses,
+  sent,
+  escalations,
+  names,
+  clientContacts,
+  assignees,
+  onToggleResolve,
+  onEditEscalation,
+  onNotify,
+  onClose,
+}) => {
+  const [filterStatus, setFilterStatus] = useState<'active' | 'resolved' | 'all'>('active');
+  const [filterPic, setFilterPic] = useState('');
+  const [searchText, setSearchText] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [open, onClose]);
+
+  const items = React.useMemo(
+    () =>
+      getEscalationMonitorItems({
+        rows,
+        statuses,
+        sent,
+        escalations,
+        names,
+        clientContacts,
+        assignees,
+      }),
+    [rows, statuses, sent, escalations, names, clientContacts, assignees]
+  );
+
+  const pics = React.useMemo(() => {
+    const s = new Set<string>();
+    items.forEach((it) => {
+      if (it.assignee) s.add(it.assignee);
+    });
+    return [...s].sort();
+  }, [items]);
+
+  const counts = React.useMemo(() => {
+    const active = items.filter((it) => !it.escalation.resolved).length;
+    const resolved = items.filter((it) => Boolean(it.escalation.resolved)).length;
+    const over24h = items.filter((it) => it.isOver24h).length;
+    return { active, resolved, all: items.length, over24h };
+  }, [items]);
+
+  const filtered = React.useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return items.filter((it) => {
+      if (filterStatus === 'active' && it.escalation.resolved) return false;
+      if (filterStatus === 'resolved' && !it.escalation.resolved) return false;
+      if (filterPic === '__unassigned__' && it.assignee) return false;
+      if (filterPic && filterPic !== '__unassigned__' && it.assignee !== filterPic) return false;
+      if (q) {
+        const hay = `${it.ticketNo} ${it.clientCode} ${it.clientName} ${it.reqName} ${
+          it.escalation.l2Ticket || ''
+        } ${it.escalation.reason} ${it.escalation.level}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, filterStatus, filterPic, searchText]);
+
+  if (!open) return null;
+
+  const copyEscalationBrief = async (it: (typeof items)[number]) => {
+    const brief = [
+      `Mohon update eskalasi tiket *${it.ticketNo}* (${it.clientCode} - ${it.clientName})`,
+      `• Level Tujuan: ${it.escalation.level}${
+        it.escalation.l2Ticket ? ` · Ref L2: ${it.escalation.l2Ticket}` : ''
+      }`,
+      `• Requestor: Ka ${it.reqName}${it.rating !== null ? ` · Rating ${it.rating}★` : ''}`,
+      `• Dieskalasi sejak: ${it.escalation.escalatedAt} (${it.elapsedLabel} lalu)`,
+      `• Ringkasan Kendala: ${it.escalation.reason}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(brief);
+      onNotify(`Brief reminder ${it.ticketNo} disalin`, 'success');
+    } catch {
+      onNotify('Gagal menyalin brief eskalasi', 'error');
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Monitor Eskalasi L2 & Supervisor"
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        {/* Header */}
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--danger-soft)] text-[var(--danger)]">
+              <ShieldAlert className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-[var(--text)]">
+                  Monitor Eskalasi L2 &amp; Aging Terpusat
+                </h2>
+                {counts.over24h > 0 && (
+                  <span className="rounded bg-[var(--danger-soft)] px-2 py-0.5 font-mono-num text-[11px] font-bold text-[var(--danger)]">
+                    {counts.over24h} aktif ≥ 24 jam
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                Pantau seluruh kasus yang diteruskan ke L2 DMS / Supervisor, salin brief pengingat, atau tandai selesai dalam 1 klik.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup monitor eskalasi"
+            className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Controls Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['active', 'Aktif', counts.active],
+                ['resolved', 'Selesai L2', counts.resolved],
+                ['all', 'Semua', counts.all],
+              ] as const
+            ).map(([key, label, count]) => {
+              const isAct = filterStatus === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setFilterStatus(key)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    isAct
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <span>{label}</span>
+                  <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono-num text-[10px] font-bold">
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Cari tiket, L2 ref, distributor..."
+              className="w-52 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+            />
+            <select
+              value={filterPic}
+              onChange={(e) => setFilterPic(e.target.value)}
+              aria-label="Filter PIC eskalasi"
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+            >
+              <option value="">Semua PIC</option>
+              <option value="__unassigned__">(Tanpa PIC)</option>
+              {pics.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Escalated Items List */}
+        <div className="flex-1 space-y-2.5 overflow-y-auto p-5">
+          {filtered.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--border)] py-12 text-center text-xs text-[var(--muted)]">
+              {items.length === 0
+                ? 'Belum ada tiket yang dieskalasikan ke L2 DMS atau Supervisor.'
+                : 'Tidak ada eskalasi yang cocok dengan filter saat ini.'}
+            </div>
+          ) : (
+            filtered.map((it) => {
+              const isResolved = Boolean(it.escalation.resolved);
+              const agingTone = isResolved
+                ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                : it.isOver48h
+                  ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                  : it.isOver24h
+                    ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                    : 'bg-[var(--surface)] text-[var(--muted)] border border-[var(--border)]';
+
+              return (
+                <div
+                  key={it.ticketNo}
+                  className="flex flex-col gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 sm:flex-row sm:items-start sm:justify-between"
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono-num text-xs font-bold text-[var(--text)]">
+                        {it.ticketNo}
+                      </span>
+                      <span className="rounded bg-[var(--danger-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--danger)]">
+                        {it.escalation.level}
+                      </span>
+                      {it.escalation.l2Ticket && (
+                        <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--text)]">
+                          Ref: {it.escalation.l2Ticket}
+                        </span>
+                      )}
+                      <span className={`rounded px-2 py-0.5 font-mono-num text-[10px] font-bold ${agingTone}`}>
+                        {isResolved ? `Selesai ${it.escalation.resolvedAt || ''}` : `Aging ${it.elapsedLabel}`}
+                      </span>
+                      {it.rating !== null && (
+                        <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--muted)]">
+                          {it.rating}★
+                        </span>
+                      )}
+                      {it.assignee && (
+                        <span className="inline-flex items-center gap-1 rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+                          <UserCheck className="h-3 w-3" />
+                          {it.assignee}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="text-xs text-[var(--text)]">
+                      <strong>Ka {it.reqName}</strong> ·{' '}
+                      <span className="font-mono-num">{it.clientCode}</span> – {it.clientName}
+                    </div>
+
+                    <p className="text-xs leading-relaxed text-[var(--muted)]">
+                      {it.escalation.reason}
+                    </p>
+
+                    <div className="font-mono-num text-[10px] text-[var(--muted)]">
+                      Dieskalasi pada {it.escalation.escalatedAt}
+                      {it.escalation.escalatedBy ? ` oleh ${it.escalation.escalatedBy}` : ''}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => copyEscalationBrief(it)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                    >
+                      <Copy className="h-3 w-3" />
+                      Salin Brief
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onEditEscalation(it.row);
+                      }}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                    >
+                      Detail / Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleResolve(it.row)}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap ${
+                        isResolved
+                          ? 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--warning)] hover:text-[var(--warning)]'
+                          : 'bg-[var(--success)] text-white hover:opacity-90'
+                      }`}
+                    >
+                      <Check className="h-3 w-3" />
+                      {isResolved ? 'Buka Lagi' : 'Tandai L2 Selesai'}
                     </button>
                   </div>
                 </div>

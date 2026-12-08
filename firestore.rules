@@ -91,6 +91,21 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidQuickSnippetList(val) {
+      return val is list
+        && val.size() <= 30
+        && (
+          val.size() == 0 || (
+            val[0] is map
+            && val[0].keys().hasAll(['id', 'label', 'text'])
+            && val[0].keys().hasOnly(['id', 'label', 'text'])
+            && val[0].id is string && val[0].id.size() >= 1 && val[0].id.size() <= 40
+            && val[0].label is string && val[0].label.size() >= 1 && val[0].label.size() <= 60
+            && val[0].text is string && val[0].text.size() >= 1 && val[0].text.size() <= 2000
+          )
+        );
+    }
+
     function isValidWorkspace(data, workspaceId) {
       return data.keys().hasAll([
           'id', 'name', 'ownerId', 'ownerName', 'joinCode', 'sourceName',
@@ -105,7 +120,7 @@ service cloud.firestore {
           'rowCount', 'chunkCount', 'datasetVersion',
           'target', 'fuDaysThreshold', 'slaHoursThreshold', 'slaRating1Hours', 'slaWorkingHoursOnly', 'slaHolidays',
           'clientContacts', 'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
-          'tplEmailSubject', 'tplEmailBody', 'formUrl', 'respUrl',
+          'tplEmailSubject', 'tplEmailBody', 'quickSnippets', 'formUrl', 'respUrl',
           'createdAt', 'updatedAt', 'updatedByUid', 'updatedByName'
         ])
         && data.id == workspaceId
@@ -132,6 +147,7 @@ service cloud.firestore {
         && (!('tplReminder' in data) || (data.tplReminder is string && data.tplReminder.size() <= 10000))
         && data.tplEmailSubject is string && data.tplEmailSubject.size() <= 500
         && data.tplEmailBody is string && data.tplEmailBody.size() <= 10000
+        && (!('quickSnippets' in data) || isValidQuickSnippetList(data.quickSnippets))
         && (!('formUrl' in data) || (data.formUrl is string && data.formUrl.size() <= 1000))
         && data.respUrl is string && data.respUrl.size() <= 1000
         && data.createdAt is timestamp
@@ -300,15 +316,15 @@ service cloud.firestore {
               'name', 'joinCode', 'sourceName', 'rowCount', 'chunkCount', 'datasetVersion',
               'target', 'fuDaysThreshold', 'slaHoursThreshold', 'slaRating1Hours', 'slaWorkingHoursOnly', 'slaHolidays',
               'clientContacts', 'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
-              'tplEmailSubject', 'tplEmailBody', 'formUrl', 'respUrl',
+              'tplEmailSubject', 'tplEmailBody', 'quickSnippets', 'formUrl', 'respUrl',
               'updatedAt', 'updatedByUid', 'updatedByName'
             ])) ||
-          // Action 2: PIC member can upload new dataset or update templates/thresholds/holidays/contacts/sheet URL without changing workspace name or joinCode
+          // Action 2: PIC member can upload new dataset or update templates/thresholds/holidays/contacts/quickSnippets/sheet URL without changing workspace name or joinCode
           incoming().diff(existing()).affectedKeys().hasOnly([
             'sourceName', 'rowCount', 'chunkCount', 'datasetVersion',
             'target', 'fuDaysThreshold', 'slaHoursThreshold', 'slaRating1Hours', 'slaWorkingHoursOnly', 'slaHolidays',
             'clientContacts', 'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
-            'tplEmailSubject', 'tplEmailBody', 'formUrl', 'respUrl',
+            'tplEmailSubject', 'tplEmailBody', 'quickSnippets', 'formUrl', 'respUrl',
             'updatedAt', 'updatedByUid', 'updatedByName'
           ])
         );

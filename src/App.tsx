@@ -48,6 +48,7 @@ import {
   GROUP_LABELS,
   LAYOUT_OPTIONS,
   MAX_BANNER,
+  QUICK_WA_SNIPPETS,
   RESP_DEFAULT_URL,
   STORAGE_KEYS,
   normalizeFormUrl,
@@ -64,6 +65,7 @@ import type {
   LayoutMode,
   PeriodPreset,
   PeriodSnapshot,
+  QuickWaSnippet,
   RespColMap,
   RootCauseCategory,
   RootCauseInternalStatus,
@@ -95,6 +97,7 @@ import {
   buildFollowupMessage,
   buildMessage,
   buildReminderMessage,
+  buildScorecardWorkbookSheets,
   buildWeeklyDigestText,
   canEmail,
   computeUploadMergeDiff,
@@ -126,6 +129,7 @@ import {
   sheetRef,
   shrinkImage,
   statusOf,
+  suggestRootCauseCategory,
   summaryRows,
   toCSV,
   validPhone,
@@ -146,6 +150,7 @@ import {
   DailyDigestModal,
   DistributorHealthModal,
   EscalationModal,
+  EscalationMonitorModal,
   FollowUpAgendaModal,
   FormEmbedModal,
   FormResponseNotificationModal,
@@ -194,6 +199,7 @@ import {
   leaveTeamWorkspace,
   removeWorkspaceMember,
   sanitizeDisplayName,
+  sanitizeQuickSnippets,
   sanitizeSlaHolidays,
   subscribeUserBookmarks,
   subscribeWorkspace,
@@ -377,6 +383,18 @@ export default function App() {
         subject: DEFAULT_EMAIL_SUBJECT,
         body: DEFAULT_EMAIL_BODY,
       };
+    }
+  });
+
+  const [quickSnippets, setQuickSnippets] = useState<QuickWaSnippet[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.QUICK_SNIPPETS);
+      if (!raw) return QUICK_WA_SNIPPETS;
+      const parsed = JSON.parse(raw);
+      const clean = sanitizeQuickSnippets(parsed);
+      return clean.length > 0 ? clean : QUICK_WA_SNIPPETS;
+    } catch {
+      return QUICK_WA_SNIPPETS;
     }
   });
 
@@ -656,11 +674,26 @@ export default function App() {
   } | null>(null);
   const [dailyDigestOpen, setDailyDigestOpen] = useState(false);
   const [escalationRow, setEscalationRow] = useState<TicketRow | null>(null);
+  const [escalationMonitorOpen, setEscalationMonitorOpen] = useState(false);
   const [autoDistributeOpen, setAutoDistributeOpen] = useState(false);
   const [distributorHealthOpen, setDistributorHealthOpen] = useState(false);
   const [slaHolidaysOpen, setSlaHolidaysOpen] = useState(false);
   const [followUpAgendaOpen, setFollowUpAgendaOpen] = useState(false);
   const [rootCauseTarget, setRootCauseTarget] = useState<TicketRow | null>(null);
+  const [browserNotifEnabled, setBrowserNotifEnabled] = useState<boolean>(() => {
+    try {
+      return (
+        localStorage.getItem(STORAGE_KEYS.BROWSER_NOTIF) === '1' &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted'
+      );
+    } catch {
+      return false;
+    }
+  });
+  const browserNotifRef = useRef(browserNotifEnabled);
+  browserNotifRef.current = browserNotifEnabled;
+  const prevRespFingerprintsRef = useRef<Set<string> | null>(null);
   const [pendingUploadMerge, setPendingUploadMerge] = useState<UploadMergeAnalysis | null>(null);
   const [storageOpen, setStorageOpen] = useState(false);
   const [presentOpen, setPresentOpen] = useState(false);
@@ -823,6 +856,20 @@ export default function App() {
     []
   );
 
+  const sendBrowserNotification = useCallback((title: string, body: string) => {
+    if (!browserNotifRef.current) return;
+    try {
+      if (typeof window === 'undefined' || !('Notification' in window)) return;
+      if (Notification.permission !== 'granted') return;
+      new Notification(title, {
+        body,
+        tag: 'csat-l1dms-notif',
+      });
+    } catch {
+      // Ignore browser/iframe notification restriction
+    }
+  }, []);
+
   const layoutMode: LayoutMode = theme.layout || 'sidebar';
 
   /* ===== Apply Theme & Layout to <html> ===== */
@@ -914,14 +961,14 @@ export default function App() {
     seenDueKeysRef.current = currentKeys;
     if (newlyDue.length > 0) {
       setDueBannerDismissed(false);
-      notify(
+      const summary =
         newlyDue.length === 1
           ? `Jadwal follow-up jatuh tempo: ${newlyDue[0].ticketNo} (${newlyDue[0].clientName || newlyDue[0].clientCode})`
-          : `${newlyDue.length} jadwal follow-up baru jatuh tempo`,
-        'warning'
-      );
+          : `${newlyDue.length} jadwal follow-up baru jatuh tempo`;
+      notify(summary, 'warning');
+      sendBrowserNotification('Jadwal Follow-Up Jatuh Tempo', summary);
     }
-  }, [dueAlerts, notify]);
+  }, [dueAlerts, notify, sendBrowserNotification]);
 
   /* ===== Global Escape Handler for Modals & Presentation ===== */
   useEffect(() => {
@@ -948,6 +995,8 @@ export default function App() {
       }
       if (historyRow) setHistoryRow(null);
       if (escalationRow) setEscalationRow(null);
+      if (escalationMonitorOpen) setEscalationMonitorOpen(false);
+      if (followUpAgendaOpen) setFollowUpAgendaOpen(false);
       if (rootCauseTarget) setRootCauseTarget(null);
       if (autoDistributeOpen) setAutoDistributeOpen(false);
       if (distributorHealthOpen) setDistributorHealthOpen(false);
@@ -972,6 +1021,8 @@ export default function App() {
     respNotifOpen,
     historyRow,
     escalationRow,
+    escalationMonitorOpen,
+    followUpAgendaOpen,
     rootCauseTarget,
     autoDistributeOpen,
     distributorHealthOpen,
@@ -1172,6 +1223,15 @@ export default function App() {
         if (meta.respUrl) {
           const resolvedRespUrl = normalizeRespSheetUrl(meta.respUrl);
           setRespUrl((prev) => (prev !== resolvedRespUrl ? resolvedRespUrl : prev));
+        }
+        if (Array.isArray(meta.quickSnippets) && meta.quickSnippets.length > 0) {
+          const cleanSnips = sanitizeQuickSnippets(meta.quickSnippets);
+          if (cleanSnips.length > 0) {
+            setQuickSnippets((prev) =>
+              JSON.stringify(prev) !== JSON.stringify(cleanSnips) ? cleanSnips : prev
+            );
+            writeJSON(STORAGE_KEYS.QUICK_SNIPPETS, cleanSnips);
+          }
         }
 
         if (
@@ -1465,6 +1525,7 @@ export default function App() {
         tplReminder,
         tplEmailSubject: tplEmail.subject,
         tplEmailBody: tplEmail.body,
+        quickSnippets,
         formUrl,
         respUrl,
         statuses,
@@ -1631,6 +1692,7 @@ export default function App() {
         tplReminder,
         tplEmailSubject: tplEmail.subject,
         tplEmailBody: tplEmail.body,
+        quickSnippets,
         formUrl,
         respUrl,
       });
@@ -1968,6 +2030,7 @@ export default function App() {
               tplFollowup,
               tplReminder,
               tplEmail,
+              quickSnippets,
               theme,
               formUrl,
               respUrl,
@@ -2002,6 +2065,7 @@ export default function App() {
       tplFollowup,
       tplReminder,
       tplEmail,
+      quickSnippets,
       theme,
       formUrl,
       respUrl,
@@ -2037,6 +2101,7 @@ export default function App() {
         tplFollowup,
         tplReminder,
         tplEmail,
+        quickSnippets,
         target,
         formUrl,
         respUrl,
@@ -2067,6 +2132,7 @@ export default function App() {
       tplFollowup,
       tplReminder,
       tplEmail,
+      quickSnippets,
       target,
       formUrl,
       respUrl,
@@ -2292,6 +2358,10 @@ export default function App() {
                 body: w.tplEmail.body || DEFAULT_EMAIL_BODY,
               });
             }
+            if (Array.isArray(w.quickSnippets)) {
+              const cleanSnips = sanitizeQuickSnippets(w.quickSnippets);
+              if (cleanSnips.length > 0) setQuickSnippets(cleanSnips);
+            }
             if (w.theme) setTheme(w.theme);
             if (typeof w.formUrl === 'string' && w.formUrl.trim()) {
               setFormUrl(normalizeFormUrl(w.formUrl));
@@ -2373,6 +2443,10 @@ export default function App() {
                 if (w.tplEmail.body) {
                   localStorage.setItem(STORAGE_KEYS.TPL_EMAIL_BODY, w.tplEmail.body);
                 }
+              }
+              if (Array.isArray(w.quickSnippets)) {
+                const cleanSnips = sanitizeQuickSnippets(w.quickSnippets);
+                if (cleanSnips.length > 0) writeJSON(STORAGE_KEYS.QUICK_SNIPPETS, cleanSnips);
               }
               if (typeof w.formUrl === 'string' && w.formUrl.trim()) {
                 localStorage.setItem(STORAGE_KEYS.FORM_URL, normalizeFormUrl(w.formUrl));
@@ -2504,14 +2578,27 @@ export default function App() {
       setRespStatusMsg(msg);
 
       if (parsed.length > 0) {
+        const fps = parsed.map((item) => respFingerprint(item, map));
         const seen = new Set(seenRespKeysRef.current);
-        const hasUnseen = parsed.some((item) => !seen.has(respFingerprint(item, map)));
+        const hasUnseen = fps.some((fp) => !seen.has(fp));
         if (hasUnseen || opts?.showPopupIfAny) {
           setRespNotifOpen(true);
         }
+        if (prevRespFingerprintsRef.current === null) {
+          prevRespFingerprintsRef.current = new Set(fps);
+        } else {
+          const newlyArrived = fps.filter((fp) => !prevRespFingerprintsRef.current!.has(fp));
+          prevRespFingerprintsRef.current = new Set(fps);
+          if (newlyArrived.length > 0) {
+            sendBrowserNotification(
+              `${newlyArrived.length} Respons Google Form Baru`,
+              `Diterima ${newlyArrived.length} jawaban baru dari Google Form CSAT L1 DMS.`
+            );
+          }
+        }
       }
     },
-    []
+    [sendBrowserNotification]
   );
 
   const loadFromSheet = useCallback(
@@ -3744,6 +3831,56 @@ export default function App() {
     [escalations, history, buildActivityEntry, appendHistoryBatch, buildTicketSyncPayload, pushTicketsToCloud, notify]
   );
 
+  const handleToggleEscalationResolved = useCallback(
+    (row: TicketRow) => {
+      const k = row['Ticket No'];
+      const prev = escalations[k];
+      if (!prev) return;
+      const nextResolved = !prev.resolved;
+      const at = formatActivityTime();
+      const nextEsc: TicketEscalation = {
+        ...prev,
+        resolved: nextResolved,
+        ...(nextResolved ? { resolvedAt: at } : { resolvedAt: undefined }),
+      };
+      if (!nextResolved) delete nextEsc.resolvedAt;
+      const nextAll = { ...escalations, [k]: nextEsc };
+      setEscalations(nextAll);
+      writeJSON(STORAGE_KEYS.ESCALATIONS, nextAll);
+
+      const refTag = prev.l2Ticket ? ` [${prev.l2Ticket}]` : '';
+      const entry = buildActivityEntry(
+        'escalated',
+        nextResolved
+          ? `Eskalasi ${prev.level}${refTag} ditandai selesai dari Monitor L2`
+          : `Eskalasi ${prev.level}${refTag} dibuka kembali dari Monitor L2`
+      );
+      const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
+      appendHistoryBatch([
+        { ticketNo: k, type: 'escalated', detail: entry.detail, entry },
+      ]);
+      pushTicketsToCloud([
+        buildTicketSyncPayload(k, {
+          escalation: nextEsc,
+          history: nextHist,
+        }),
+      ]);
+      notify(
+        nextResolved ? `Eskalasi ${k} ditandai selesai` : `Eskalasi ${k} dibuka kembali`,
+        nextResolved ? 'success' : 'info'
+      );
+    },
+    [
+      escalations,
+      history,
+      buildActivityEntry,
+      appendHistoryBatch,
+      buildTicketSyncPayload,
+      pushTicketsToCloud,
+      notify,
+    ]
+  );
+
   const handleToggleOptOut = useCallback(
     (rowsToUpdate: TicketRow[], enable: boolean, customReason?: string) => {
       if (!rowsToUpdate.length) return;
@@ -3929,6 +4066,122 @@ export default function App() {
       notify,
     ]
   );
+
+  const handleAutoTagRootCauses = useCallback(
+    (rowsToTag: TicketRow[]) => {
+      const untagged = rowsToTag.filter((r) => !rootCauses[r['Ticket No']]?.category);
+      if (!untagged.length) {
+        notify('Semua tiket rating ≤ 3★ sudah memiliki tag kategori masalah', 'info');
+        return;
+      }
+      const at = formatActivityTime();
+      const nextAll = { ...rootCauses };
+      const logs: Array<{
+        ticketNo: string;
+        type: TicketActivityType;
+        detail: string;
+        entry: TicketActivityEntry;
+      }> = [];
+      const syncItems: TicketSyncInput[] = [];
+      const catCounts = new Map<string, number>();
+
+      untagged.forEach((row, idx) => {
+        const k = row['Ticket No'];
+        const suggestion = suggestRootCauseCategory(row);
+        const nextRc: TicketRootCause = {
+          category: suggestion.category,
+          actionPlan: '',
+          internalStatus: 'Terbuka',
+          updatedAt: at,
+          updatedBy: currentActorName,
+        };
+        nextAll[k] = nextRc;
+        catCounts.set(suggestion.category, (catCounts.get(suggestion.category) || 0) + 1);
+        const entry = buildActivityEntry(
+          'root_cause_updated',
+          `Auto-Tag Masalah "${suggestion.category}" [Terbuka] — ${suggestion.reason}`,
+          idx,
+          at
+        );
+        logs.push({ ticketNo: k, type: 'root_cause_updated', detail: entry.detail, entry });
+        syncItems.push(
+          buildTicketSyncPayload(k, {
+            rootCause: nextRc,
+            history: [entry, ...(history[k] || [])].slice(0, 50),
+          })
+        );
+      });
+
+      setRootCauses(nextAll);
+      writeJSON(STORAGE_KEYS.ROOT_CAUSES, nextAll);
+      appendHistoryBatch(logs);
+      pushTicketsToCloud(syncItems);
+
+      const topBreakdown = [...catCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([c, n]) => `${c} (${n})`)
+        .join(', ');
+      notify(
+        `${untagged.length} tiket otomatis di-tag kategori masalah: ${topBreakdown}`,
+        'success'
+      );
+    },
+    [
+      rootCauses,
+      currentActorName,
+      history,
+      buildActivityEntry,
+      appendHistoryBatch,
+      buildTicketSyncPayload,
+      pushTicketsToCloud,
+      notify,
+    ]
+  );
+
+  const handleToggleBrowserNotif = useCallback(async () => {
+    if (browserNotifEnabled) {
+      setBrowserNotifEnabled(false);
+      try {
+        localStorage.setItem(STORAGE_KEYS.BROWSER_NOTIF, '0');
+      } catch {
+        // ignore
+      }
+      notify('Notifikasi desktop browser dimatikan', 'info');
+      return;
+    }
+    try {
+      if (typeof window === 'undefined' || !('Notification' in window)) {
+        notify('Browser ini tidak mendukung notifikasi desktop', 'warning');
+        return;
+      }
+      let perm = Notification.permission;
+      if (perm === 'default') {
+        perm = await Notification.requestPermission();
+      }
+      if (perm !== 'granted') {
+        notify('Izin notifikasi desktop ditolak browser — ubah izin di ikon gembok address bar', 'warning');
+        return;
+      }
+      setBrowserNotifEnabled(true);
+      try {
+        localStorage.setItem(STORAGE_KEYS.BROWSER_NOTIF, '1');
+      } catch {
+        // ignore
+      }
+      notify('Notifikasi desktop aktif untuk jatuh tempo follow-up & respons baru', 'success');
+      try {
+        new Notification('CSAT L1 DMS — Notifikasi Aktif', {
+          body: 'Pengingat jadwal follow-up & respons Google Form baru akan muncul di sini.',
+          tag: 'csat-l1dms-test',
+        });
+      } catch {
+        // ignore
+      }
+    } catch {
+      notify('Notifikasi desktop tidak tersedia di lingkungan iframe ini', 'warning');
+    }
+  }, [browserNotifEnabled, notify]);
 
   const handleAutoDistributePic = useCallback(
     (assignments: Array<{ row: TicketRow; pic: string }>) => {
@@ -4463,6 +4716,46 @@ export default function App() {
     }
   };
 
+  const handleExportScorecard = () => {
+    const { agentSheet, picSheet } = buildScorecardWorkbookSheets({
+      rows,
+      statuses,
+      sent,
+      assignees,
+      followUpDue,
+      escalations,
+      optOuts,
+      slaHoursThreshold,
+      slaRating1Hours,
+      slaWorkingHoursOnly,
+      slaHolidays,
+      resp,
+      respMap,
+    });
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    const dateStamp = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    const fileName = `Scorecard_Agent_PIC_${dateStamp}`;
+    try {
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(agentSheet), 'Scorecard Agent L1');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(picSheet), 'Leaderboard PIC');
+      XLSX.writeFile(wb, `${fileName}.xlsx`);
+      notify('Scorecard Agent L1 & Leaderboard PIC diekspor ke Excel', 'success');
+    } catch {
+      const blob = new Blob(
+        ['\uFEFF' + toCSV(agentSheet.map((row) => row.map((cell) => String(cell))))],
+        { type: 'text/csv;charset=utf-8' }
+      );
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${fileName}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      notify('Scorecard Agent L1 diunduh sebagai CSV', 'info');
+    }
+  };
+
   const handleUploadRespFile = async (file: File) => {
     try {
       if (/\.csv$/i.test(file.name)) {
@@ -4912,6 +5205,24 @@ export default function App() {
       'success'
     );
   };
+
+  const handleSaveQuickSnippets = useCallback(
+    (next: QuickWaSnippet[]) => {
+      const sanitized = sanitizeQuickSnippets(next);
+      const finalList = sanitized.length > 0 ? sanitized : QUICK_WA_SNIPPETS;
+      setQuickSnippets(finalList);
+      writeJSON(STORAGE_KEYS.QUICK_SNIPPETS, finalList);
+      if (cloudUser && activeWorkspaceId && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
+        syncWorkspaceSettings(activeWorkspaceId, cloudUser, { quickSnippets: finalList }).catch(
+          (err) => {
+            const msg = markCloudQuotaHit(err);
+            notify(`Gagal sinkron balasan cepat ke Cloud: ${msg}`, 'warning');
+          }
+        );
+      }
+    },
+    [cloudUser, activeWorkspaceId, cloudQuotaPaused, markCloudQuotaHit, notify]
+  );
 
   const activeMeta = TAB_META.find((t) => t.key === activeTab) || TAB_META[0];
   const previewRow = previewIdx !== null ? rows[previewIdx] || null : null;
@@ -6111,6 +6422,11 @@ export default function App() {
                 onOpenSlaHolidays={() => setSlaHolidaysOpen(true)}
                 onOpenFollowUpAgenda={() => setFollowUpAgendaOpen(true)}
                 onDismissDueBanner={() => setDueBannerDismissed(true)}
+                browserNotifEnabled={browserNotifEnabled}
+                onToggleBrowserNotif={handleToggleBrowserNotif}
+                onOpenEscalationMonitor={() => setEscalationMonitorOpen(true)}
+                onAutoTagRootCauses={handleAutoTagRootCauses}
+                onExportScorecard={handleExportScorecard}
               />
             )}
 
@@ -6197,10 +6513,12 @@ export default function App() {
                 tplFollowup={tplFollowup}
                 tplReminder={tplReminder}
                 tplEmail={tplEmail}
+                quickSnippets={quickSnippets}
                 formUrl={formUrl}
                 truncateCase={truncateCase}
                 maxCaseLen={maxCaseLen}
                 onSaveTemplate={handleSaveTemplate}
+                onSaveQuickSnippets={handleSaveQuickSnippets}
                 onSaveFormUrl={handleSaveFormUrl}
                 onNotify={notify}
               />
@@ -6308,6 +6626,7 @@ export default function App() {
             : ''
         }
         initialPhone={previewRow ? phoneOf(previewRow, phones, clientContacts) : ''}
+        quickSnippets={quickSnippets}
         onClose={() => {
           setPreviewIdx(null);
           setQueue(null);
@@ -6534,6 +6853,21 @@ export default function App() {
         }
         onNotify={notify}
         onClose={() => setEscalationRow(null)}
+      />
+
+      <EscalationMonitorModal
+        open={escalationMonitorOpen}
+        rows={rows}
+        statuses={statuses}
+        sent={sent}
+        escalations={escalations}
+        names={names}
+        clientContacts={clientContacts}
+        assignees={assignees}
+        onToggleResolve={handleToggleEscalationResolved}
+        onEditEscalation={(row) => setEscalationRow(row)}
+        onNotify={notify}
+        onClose={() => setEscalationMonitorOpen(false)}
       />
 
       <UploadMergeModal

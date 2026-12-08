@@ -21,13 +21,69 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    id: '2026-12-07-v32',
+    date: '07 Desember 2026',
+    isoDate: '2026-12-07',
+    version: 'v3.2',
+    summary:
+      'Peluncuran v3.2 dengan Monitor Eskalasi L2 & Aging Terpusat, Pustaka Balasan Cepat WA Kustom tersinkron Tim Cloud, Saran & Auto-Tag Kategori Masalah 1-klik, Export Scorecard Agent L1 & Leaderboard PIC (.xlsx), serta Notifikasi Desktop Browser untuk jatuh tempo follow-up & respons baru.',
+    isLatest: true,
+    items: [
+      {
+        id: 'upd-v32-escalation-monitor',
+        category: 'Fitur Baru',
+        area: 'Tiket & Eskalasi L2',
+        title: 'Monitor Eskalasi L2 & Aging Terpusat (Monitor L2)',
+        description:
+          'Menghadirkan tombol Monitor L2 di toolbar tabel tiket untuk memantau seluruh kasus eskalasi L2 DMS / Supervisor dalam satu layar lengkap dengan usia eskalasi (aging ≥24 jam / ≥48 jam).',
+        details: [
+          'Mendukung filter status (Aktif, Selesai L2, Semua), filter PIC, pencarian cepat referensi L2/tiket, tombol Salin Brief reminder 1-klik, Detail / Edit, serta Tandai L2 Selesai / Buka Lagi langsung.',
+        ],
+      },
+      {
+        id: 'upd-v32-custom-quick-snippets',
+        category: 'Fitur Baru',
+        area: 'Template WA & Tim Cloud',
+        title: 'Pustaka Balasan Cepat WA Kustom & Sinkronisasi Tim Cloud',
+        description:
+          'Menambahkan panel kelola Pustaka Balasan Cepat WA di menu Template WA & Email sehingga tim dapat menambah, menyunting, menghapus, maupun mereset snippet balasan cepat lengkap dengan dukungan variabel tiket.',
+        details: [
+          'Seluruh perubahan balasan cepat langsung muncul di modal pratinjau/antrean WA dan otomatis tersinkron ke Tim Cloud, Google Drive, serta file cadangan JSON.',
+        ],
+      },
+      {
+        id: 'upd-v32-auto-tag-root-cause',
+        category: 'Fitur Baru',
+        area: 'Tiket & Root Cause',
+        title: 'Saran Otomatis & Batch Auto-Tag Kategori Masalah 1-Klik',
+        description:
+          'Modal Tag Masalah kini menampilkan saran kategori otomatis berbasis kata kunci keluhan CSAT Answer/Deskripsi/Resolusi, dilengkapi tombol Auto-Tag Masalah di toolbar tabel untuk menandai seluruh tiket rating ≤ 3★ yang belum di-tag sekaligus.',
+      },
+      {
+        id: 'upd-v32-export-scorecard-xlsx',
+        category: 'Fitur Baru',
+        area: 'Scorecard & Export Excel',
+        title: 'Export Scorecard Agent L1 & Beban Kerja PIC (.xlsx)',
+        description:
+          'Menambahkan tombol Export Scorecard (.xlsx) di panel Scorecard untuk mengunduh laporan Excel 2 sheet (Scorecard Agent L1 & Leaderboard PIC) berisi total tiket, rata-rata rating, progres penyelesaian, pelanggaran SLA, FU terlewat, dan eskalasi L2.',
+      },
+      {
+        id: 'upd-v32-browser-desktop-notif',
+        category: 'Fitur Baru',
+        area: 'Tiket & Respons Form',
+        title: 'Notifikasi Desktop Browser untuk Jatuh Tempo FU & Respons Baru',
+        description:
+          'Menambahkan toggle Notif Desktop di toolbar opsi tabel tiket yang mengirim notifikasi native desktop browser ketika jadwal follow-up memasuki jatuh tempo atau ada respons Google Form baru masuk.',
+      },
+    ],
+  },
+  {
     id: '2026-12-07-v31',
     date: '07 Desember 2026',
     isoDate: '2026-12-07',
     version: 'v3.1',
     summary:
       'Peluncuran v3.1 dengan Agenda Jadwal Follow-up & Geser Jadwal Cepat, Leaderboard & Beban Kerja PIC, Aksi Massal Tag Masalah & Atur Jadwal Follow-up, QR Code Google Form & Balasan Cepat WA, serta SLA Berjenjang Rating 1 vs 2 dan Rekap Mingguan (7 Hari) WA.',
-    isLatest: true,
     items: [
       {
         id: 'upd-v31-followup-agenda',

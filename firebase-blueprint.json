@@ -208,6 +208,10 @@
           "maxLength": 10000,
           "description": "Shared follow-up email body template."
         },
+        "quickSnippets": {
+          "type": "array",
+          "description": "Custom quick WA reply snippets for workspace team (max 30 items, {id, label, text})."
+        },
         "formUrl": {
           "type": "string",
           "maxLength": 1000,

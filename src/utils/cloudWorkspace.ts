@@ -32,6 +32,7 @@ import {
 } from '../data/defaults';
 import type {
   ClientContactOverride,
+  QuickWaSnippet,
   RootCauseCategory,
   RootCauseInternalStatus,
   TabKey,
@@ -175,6 +176,25 @@ export function sanitizeClientContacts(
     if (Object.keys(cleaned).length > 0) {
       out[key] = cleaned;
     }
+  });
+  return out;
+}
+
+export function sanitizeQuickSnippets(list?: QuickWaSnippet[]): QuickWaSnippet[] {
+  if (!Array.isArray(list)) return [];
+  const seenIds = new Set<string>();
+  const out: QuickWaSnippet[] = [];
+  list.slice(0, 30).forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
+    const label = clampStr(item.label, 60);
+    const text = clampStr(item.text, 2000);
+    if (!label || !text) return;
+    let id = clampStr(item.id, 40) || `snip_${idx + 1}`;
+    if (seenIds.has(id)) {
+      id = `${id.slice(0, 34)}_${idx + 1}`;
+    }
+    seenIds.add(id);
+    out.push({ id, label, text });
   });
   return out;
 }
@@ -342,6 +362,7 @@ export interface CreateWorkspaceInput {
   tplReminder?: string;
   tplEmailSubject: string;
   tplEmailBody: string;
+  quickSnippets?: QuickWaSnippet[];
   formUrl?: string;
   respUrl: string;
   statuses: Record<string, TicketStatus>;
@@ -413,6 +434,9 @@ export async function createTeamWorkspace(input: CreateWorkspaceInput): Promise<
     tplReminder: clampStr(input.tplReminder || DEFAULT_REMINDER_TEMPLATE, 10000),
     tplEmailSubject: clampStr(input.tplEmailSubject || DEFAULT_EMAIL_SUBJECT, 500),
     tplEmailBody: clampStr(input.tplEmailBody || DEFAULT_EMAIL_BODY, 10000),
+    ...(input.quickSnippets !== undefined
+      ? { quickSnippets: sanitizeQuickSnippets(input.quickSnippets) }
+      : {}),
     formUrl: clampStr(normalizeFormUrl(input.formUrl || FORM_URL), 1000),
     respUrl: clampStr(normalizeRespSheetUrl(input.respUrl || RESP_DEFAULT_URL), 1000),
     createdAt: serverTimestampLite(),
@@ -639,6 +663,9 @@ function parseWorkspaceDoc(id: string, data: Record<string, unknown>): TeamWorks
     tplReminder: String(data.tplReminder || DEFAULT_REMINDER_TEMPLATE),
     tplEmailSubject: String(data.tplEmailSubject || DEFAULT_EMAIL_SUBJECT),
     tplEmailBody: String(data.tplEmailBody || DEFAULT_EMAIL_BODY),
+    quickSnippets: Array.isArray(data.quickSnippets)
+      ? sanitizeQuickSnippets(data.quickSnippets as QuickWaSnippet[])
+      : undefined,
     formUrl: normalizeFormUrl(typeof data.formUrl === 'string' ? data.formUrl : FORM_URL),
     respUrl: normalizeRespSheetUrl(String(data.respUrl || RESP_DEFAULT_URL)),
     updatedAt: toDateOrNull(data.updatedAt),
@@ -1043,6 +1070,7 @@ export async function syncWorkspaceSettings(
     tplReminder: string;
     tplEmailSubject: string;
     tplEmailBody: string;
+    quickSnippets: QuickWaSnippet[];
     formUrl: string;
     respUrl: string;
   }>
@@ -1096,6 +1124,9 @@ export async function syncWorkspaceSettings(
   }
   if (patch.tplEmailBody !== undefined) {
     payload.tplEmailBody = clampStr(patch.tplEmailBody, 10000, '');
+  }
+  if (patch.quickSnippets !== undefined) {
+    payload.quickSnippets = sanitizeQuickSnippets(patch.quickSnippets);
   }
   if (patch.formUrl !== undefined) payload.formUrl = clampStr(normalizeFormUrl(patch.formUrl), 1000, FORM_URL);
   if (patch.respUrl !== undefined) payload.respUrl = clampStr(patch.respUrl, 1000, '');

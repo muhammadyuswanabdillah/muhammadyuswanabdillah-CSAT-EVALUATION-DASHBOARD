@@ -249,6 +249,8 @@ export const STORAGE_KEYS = {
   HISTORY: 'csat_wa_history_v1',
   SEEN_RESP: 'csat_wa_seen_resp_v1',
   AUTO_MARK_RESP: 'csat_auto_mark_responded_v1',
+  QUICK_SNIPPETS: 'csat_quick_wa_snippets_v1',
+  BROWSER_NOTIF: 'csat_browser_notif_v1',
   PAGE_SIZE: 'csat_page_size',
 } as const;
 
@@ -287,6 +289,8 @@ export const STORE_LABELS: Record<string, string> = {
   csat_wa_history_v1: 'Riwayat aktivitas tiket',
   csat_wa_seen_resp_v1: 'Notifikasi respons form terbaca',
   csat_auto_mark_responded_v1: 'Auto-ubah status saat form terisi',
+  csat_quick_wa_snippets_v1: 'Pustaka balasan cepat WA kustom',
+  csat_browser_notif_v1: 'Notifikasi desktop browser',
   csat_page_size: 'Jumlah per halaman',
 };
 

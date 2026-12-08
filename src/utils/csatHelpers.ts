@@ -20,6 +20,7 @@ import type {
   DateRange,
   DistributorHealthRow,
   EmailTemplateSettings,
+  EscalationMonitorItem,
   FollowUpAgendaBucket,
   FollowUpAgendaItem,
   FollowUpDueAlerts,
@@ -27,8 +28,11 @@ import type {
   FormResponse,
   PeriodSnapshot,
   PicWorkloadRow,
+  QuickWaSnippet,
   RespColMap,
+  RootCauseCategory,
   RootCauseParetoRow,
+  RootCauseSuggestion,
   SortKey,
   TemplateRatings,
   TicketActivityEntry,
@@ -1666,6 +1670,7 @@ export function getBackupKeys(): string[] {
     STORAGE_KEYS.SLA_HOLIDAYS,
     STORAGE_KEYS.FU_SCHEDULE,
     STORAGE_KEYS.SNAPSHOTS,
+    STORAGE_KEYS.QUICK_SNIPPETS,
     STORAGE_KEYS.HISTORY,
   ];
 }
@@ -1759,6 +1764,9 @@ export function applyBackup(text: string): void {
       }
       if (Array.isArray(w.periodSnapshots)) {
         items[STORAGE_KEYS.SNAPSHOTS] = JSON.stringify(w.periodSnapshots);
+      }
+      if (Array.isArray(w.quickSnippets)) {
+        items[STORAGE_KEYS.QUICK_SNIPPETS] = JSON.stringify(w.quickSnippets);
       }
       if (w.history) items[STORAGE_KEYS.HISTORY] = JSON.stringify(w.history);
     }
@@ -3043,6 +3051,375 @@ export function buildWeeklyDigestText(params: DailyDigestParams): string {
   }
 
   return lines.join('\n');
+}
+
+/* ===== v3.2 Escalation Monitor, Root Cause Auto-Suggest & Scorecard Export ===== */
+
+export function parseEscalatedAtDate(escalatedAt?: string): Date | null {
+  const s = String(escalatedAt || '').trim();
+  if (!s) return null;
+  const full = /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})$/.exec(s);
+  if (full) {
+    return new Date(+full[3], +full[2] - 1, +full[1], +full[4], +full[5]);
+  }
+  const short = /^(\d{2})\/(\d{2})\s+(\d{2}):(\d{2})$/.exec(s);
+  if (short) {
+    const now = new Date();
+    const candidate = new Date(now.getFullYear(), +short[2] - 1, +short[1], +short[3], +short[4]);
+    if (candidate.getTime() > now.getTime() + 30 * DAY_MS) {
+      candidate.setFullYear(now.getFullYear() - 1);
+    }
+    return candidate;
+  }
+  const iso = new Date(s);
+  return Number.isNaN(iso.getTime()) ? null : iso;
+}
+
+export function formatEscalationElapsed(hours: number | null): string {
+  if (hours == null || Number.isNaN(hours) || hours < 0) return 'Baru saja';
+  if (hours < 1) {
+    const mins = Math.max(1, Math.round(hours * 60));
+    return `${mins} mnt`;
+  }
+  if (hours < 24) {
+    return `${Math.round(hours)} jam`;
+  }
+  const days = Math.floor(hours / 24);
+  const remH = Math.round(hours % 24);
+  return remH > 0 ? `${days} hr ${remH} jam` : `${days} hari`;
+}
+
+export function getEscalationMonitorItems(params: {
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  escalations: Record<string, TicketEscalation>;
+  names?: Record<string, string>;
+  clientContacts?: Record<string, ClientContactOverride>;
+  assignees?: Record<string, string>;
+}): EscalationMonitorItem[] {
+  const {
+    rows,
+    statuses,
+    sent,
+    escalations,
+    names = {},
+    clientContacts = {},
+    assignees = {},
+  } = params;
+  const nowMs = Date.now();
+  const list: EscalationMonitorItem[] = [];
+
+  rows.forEach((r) => {
+    const k = r['Ticket No'];
+    const esc = escalations[k];
+    if (!esc) return;
+    const d = parseEscalatedAtDate(esc.escalatedAt);
+    const elapsedHours = d ? Math.max(0, (nowMs - d.getTime()) / HOUR_MS) : null;
+    list.push({
+      ticketNo: k,
+      clientCode: String(r['Client Code'] || ''),
+      clientName: String(r['Client Name'] || ''),
+      reqName: nameOf(r, names, clientContacts),
+      assignee: String(assignees[k] || '').trim(),
+      status: statusOf(r, statuses, sent),
+      rating: ratingOf(r),
+      escalation: esc,
+      elapsedHours,
+      elapsedLabel: formatEscalationElapsed(elapsedHours),
+      isOver24h: !esc.resolved && elapsedHours !== null && elapsedHours >= 24,
+      isOver48h: !esc.resolved && elapsedHours !== null && elapsedHours >= 48,
+      row: r,
+    });
+  });
+
+  // Unresolved oldest first, then resolved newest first
+  list.sort((a, b) => {
+    const aRes = Boolean(a.escalation.resolved);
+    const bRes = Boolean(b.escalation.resolved);
+    if (aRes !== bRes) return aRes ? 1 : -1;
+    if (!aRes) {
+      return (b.elapsedHours ?? 0) - (a.elapsedHours ?? 0);
+    }
+    return (a.elapsedHours ?? 0) - (b.elapsedHours ?? 0);
+  });
+
+  return list;
+}
+
+export function suggestRootCauseCategory(row: TicketRow): RootCauseSuggestion {
+  const answer = String(row['CSAT Answer'] || '').toLowerCase();
+  const desc = String(row['Description'] || '').toLowerCase();
+  const root = String(row['Root Cause'] || '').toLowerCase();
+  const res = String(row['Resolution'] || '').toLowerCase();
+  const combined = `${answer} ${desc} ${root} ${res}`;
+
+  const rules: Array<{
+    category: RootCauseCategory;
+    keywords: RegExp;
+    reason: string;
+  }> = [
+    {
+      category: 'Respon Lambat',
+      keywords:
+        /lama|lambat|lelet|slow|telat|menunggu|berlarut|berhari|minggu|tidak\s+direspon|didiemin|ga\s*ada\s*respon|belum\s+dibalas|tidak\s+tanggap|responnya|late/i,
+      reason: 'Terdeteksi keluhan durasi penanganan atau respons agen yang lambat',
+    },
+    {
+      category: 'Komunikasi Agen',
+      keywords:
+        /komunikasi|sopan|jutek|ketus|cuek|kasar|penjelasan\s+kurang|informasi\s+kurang|tidak\s+ramah|kurang\s+kooperatif|sikap/i,
+      reason: 'Terdeteksi masukan terkait gaya komunikasi atau kejelasan penjelasan agen',
+    },
+    {
+      category: 'Masalah Data / Sinkronisasi',
+      keywords:
+        /sinkron|sync|selisih|beda\s+data|perbedaan\s+data|stok|stock|psycallstock|ucube|locus|sap|despatch|inbound|gr\b|voucher|invoice|tidak\s+muncul|hilang|master\s+data|double/i,
+      reason: 'Terdeteksi kata kunci selisih data, stok, invoice, atau sinkronisasi DMS/SAP/Locus',
+    },
+    {
+      category: 'Bug / Error DMS',
+      keywords:
+        /error|bug|oledb|crash|gagal\s+login|gagal\s+masuk|hang|freeze|exception|server|down|500|404|tidak\s+bisa\s+akses|mentok|aplikasi\s+rusak|sistem\s+error/i,
+      reason: 'Terdeteksi indikasi error sistem, kode error, atau gangguan aplikasi DMS',
+    },
+    {
+      category: 'Salah Paham Prosedur',
+      keywords:
+        /prosedur|sop|edukasi|panduan|guidance|user\s+clarification|koordinasi|salah\s+input|human\s+error|lupa\s+password|cara\s+pakai|belum\s+paham|aturan/i,
+      reason: 'Terdeteksi kebutuhan edukasi SOP/prosedur atau koordinasi lintas tim',
+    },
+    {
+      category: 'Solusi Kurang Tepat',
+      keywords:
+        /belum\s+selesai|tidak\s+selesai|masih\s+terjadi|terulang|abu[\s-]abu|tidak\s+bisa\s+memberikan\s+solusi|belum\s+mendapatkan\s+jawaban|kurang\s+tepat|kurang\s+puas|pengetahuan/i,
+      reason: 'Terdeteksi keluhan bahwa solusi yang diberikan belum menuntaskan kendala',
+    },
+  ];
+
+  for (const r of rules) {
+    if (r.keywords.test(answer)) {
+      return { category: r.category, reason: `${r.reason} (dari CSAT Answer)` };
+    }
+  }
+  for (const r of rules) {
+    if (r.keywords.test(combined)) {
+      return { category: r.category, reason: `${r.reason} (dari Deskripsi/Resolusi)` };
+    }
+  }
+
+  return {
+    category: 'Lainnya',
+    reason: 'Belum ada kata kunci spesifik yang dominan — silakan tinjau detail tiket',
+  };
+}
+
+function safeExcelString(val: string): string {
+  const s = String(val ?? '');
+  return /^[=+\-@]/.test(s) ? `'${s}` : s;
+}
+
+export function buildScorecardWorkbookSheets(params: {
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  assignees: Record<string, string>;
+  followUpDue: Record<string, string>;
+  escalations: Record<string, TicketEscalation>;
+  optOuts: Record<string, TicketOptOut>;
+  slaHoursThreshold: number;
+  slaRating1Hours?: number;
+  slaWorkingHoursOnly: boolean;
+  slaHolidays?: string[];
+  resp: FormResponse[];
+  respMap: RespColMap;
+}): {
+  agentSheet: Array<Array<string | number>>;
+  picSheet: Array<Array<string | number>>;
+} {
+  const {
+    rows,
+    statuses,
+    sent,
+    assignees,
+    followUpDue,
+    escalations,
+    optOuts,
+    slaHoursThreshold,
+    slaRating1Hours,
+    slaWorkingHoursOnly,
+    slaHolidays = [],
+    resp,
+    respMap,
+  } = params;
+  const holidaySet = toHolidaySet(slaHolidays);
+
+  const agentMap = new Map<
+    string,
+    {
+      agent: string;
+      total: number;
+      ratedCount: number;
+      ratingSum: number;
+      low: number;
+      mid: number;
+      high: number;
+      pending: number;
+      resolved: number;
+      slaBreach: number;
+      formFilled: number;
+    }
+  >();
+
+  rows.forEach((r) => {
+    const k = r['Ticket No'];
+    const agent = String(r['Resolver'] || '').trim() || '(Tanpa Agent)';
+    let rec = agentMap.get(agent);
+    if (!rec) {
+      rec = {
+        agent,
+        total: 0,
+        ratedCount: 0,
+        ratingSum: 0,
+        low: 0,
+        mid: 0,
+        high: 0,
+        pending: 0,
+        resolved: 0,
+        slaBreach: 0,
+        formFilled: 0,
+      };
+      agentMap.set(agent, rec);
+    }
+    rec.total += 1;
+    const n = ratingOf(r);
+    if (n !== null) {
+      rec.ratedCount += 1;
+      rec.ratingSum += n;
+      if (n <= 2) rec.low += 1;
+      else if (n === 3) rec.mid += 1;
+      else rec.high += 1;
+    }
+    const st = statusOf(r, statuses, sent);
+    if (st === 'Dibalas' || st === 'Selesai') rec.resolved += 1;
+    else rec.pending += 1;
+
+    if (
+      !optOuts[k] &&
+      getTicketSlaInfo(
+        r,
+        statuses,
+        sent,
+        slaHoursThreshold,
+        slaWorkingHoursOnly,
+        holidaySet || undefined,
+        slaRating1Hours
+      ).breached
+    ) {
+      rec.slaBreach += 1;
+    }
+    if (resp.length > 0 && findMatches(r, resp, respMap, rows).length > 0) {
+      rec.formFilled += 1;
+    }
+  });
+
+  const agentRows = [...agentMap.values()].sort(
+    (a, b) => b.low - a.low || b.pending - a.pending || b.total - a.total
+  );
+
+  const agentSheet: Array<Array<string | number>> = [
+    [
+      'Agent L1',
+      'Total Tiket',
+      'Rata-rata Rating',
+      'Rating 1-2',
+      'Rating 3',
+      'Rating 4-5',
+      'Belum Selesai',
+      'Dibalas/Selesai',
+      'Progres (%)',
+      'Lewat SLA',
+      'Form Terisi',
+    ],
+  ];
+  agentRows.forEach((a) => {
+    const avg = a.ratedCount > 0 ? Number((a.ratingSum / a.ratedCount).toFixed(2)) : 0;
+    const pct = a.total > 0 ? Math.round((a.resolved / a.total) * 100) : 0;
+    agentSheet.push([
+      safeExcelString(a.agent),
+      a.total,
+      avg,
+      a.low,
+      a.mid,
+      a.high,
+      a.pending,
+      a.resolved,
+      pct,
+      a.slaBreach,
+      a.formFilled,
+    ]);
+  });
+
+  const workload = computePicWorkload({
+    rows,
+    statuses,
+    sent,
+    assignees,
+    followUpDue,
+    escalations,
+    optOuts,
+    slaHoursThreshold,
+    slaRating1Hours,
+    slaWorkingHoursOnly,
+    slaHolidays,
+  });
+
+  const picSheet: Array<Array<string | number>> = [
+    [
+      'Peringkat / PIC',
+      'Total Ditugaskan',
+      'Belum Selesai',
+      'Dibalas/Selesai',
+      'Penyelesaian (%)',
+      'Rating 1-2',
+      'Lewat SLA',
+      'FU Terlewat',
+      'Eskalasi L2 Aktif',
+    ],
+  ];
+  workload.pics.forEach((p, idx) => {
+    picSheet.push([
+      safeExcelString(`#${idx + 1} ${p.pic}`),
+      p.total,
+      p.pendingCount,
+      p.doneCount,
+      p.completionPct,
+      p.lowRatingCount,
+      p.slaBreachCount,
+      p.overdueFollowUpCount,
+      p.activeEscalationCount,
+    ]);
+  });
+  if (workload.unassignedTotal > 0) {
+    picSheet.push([
+      '(Belum Ditugaskan)',
+      workload.unassignedTotal,
+      workload.unassignedPending,
+      Math.max(0, workload.unassignedTotal - workload.unassignedPending),
+      workload.unassignedTotal > 0
+        ? Math.round(
+            ((workload.unassignedTotal - workload.unassignedPending) / workload.unassignedTotal) *
+              100
+          )
+        : 0,
+      0,
+      workload.unassignedSlaBreach,
+      0,
+      0,
+    ]);
+  }
+
+  return { agentSheet, picSheet };
 }
 
 export { DEFAULT_TEMPLATE };

@@ -10,6 +10,7 @@ import type {
   EmailTemplateSettings,
   ThemeSettings,
   PeriodSnapshot,
+  QuickWaSnippet,
 } from '../types/csat';
 import { clearCachedToken } from './googleAuth';
 
@@ -54,6 +55,7 @@ export interface DriveDatasetPayload {
     tplFollowup?: string;
     tplReminder?: string;
     tplEmail?: EmailTemplateSettings;
+    quickSnippets?: QuickWaSnippet[];
     theme: ThemeSettings;
     formUrl?: string;
     respUrl: string;
