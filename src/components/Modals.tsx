@@ -36,9 +36,15 @@ import {
   UserCog,
   Activity,
   Plus,
+  QrCode,
+  Download,
+  Zap,
+  CalendarClock,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import {
   DEFAULT_SLA_HOLIDAY_PRESETS_2026,
+  QUICK_WA_SNIPPETS,
   ROOT_CAUSE_CATEGORIES,
   ROOT_CAUSE_INTERNAL_STATUSES,
   STATUSES,
@@ -48,7 +54,9 @@ import type {
   ClientContactOverride,
   ConfirmState,
   DateRange,
+  DigestPeriodMode,
   EscalationLevel,
+  FollowUpAgendaBucket,
   FormResponse,
   RespColMap,
   RootCauseCategory,
@@ -72,6 +80,7 @@ import {
   fmtDate,
   formatKB,
   getDefaultFollowUpSlotIso,
+  getFollowUpAgendaItems,
   getStorageStats,
   getTicketSlaInfo,
   gVal,
@@ -82,6 +91,7 @@ import {
   parseTicketDate,
   ratingOf,
   respFingerprint,
+  shiftFollowUpIso,
   splitTahap,
   statusOf,
   validPhone,
@@ -99,6 +109,7 @@ interface PreviewQueueModalProps {
   onClose: () => void;
   onSavePhone: (row: TicketRow, phone: string) => boolean;
   onResetTemplate: (row: TicketRow) => string;
+  onFormatSnippet?: (row: TicketRow, tpl: string) => string;
   onSendWA: (text: string, phone: string) => void;
   onSkip: () => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
@@ -113,12 +124,14 @@ export const PreviewQueueModal: React.FC<PreviewQueueModalProps> = ({
   onClose,
   onSavePhone,
   onResetTemplate,
+  onFormatSnippet,
   onSendWA,
   onSkip,
   onNotify,
 }) => {
   const [phone, setPhone] = useState(initialPhone);
   const [text, setText] = useState(initialText);
+  const [snippetMode, setSnippetMode] = useState<'insert' | 'replace'>('insert');
 
   useEffect(() => {
     setPhone(initialPhone);
@@ -128,6 +141,24 @@ export const PreviewQueueModal: React.FC<PreviewQueueModalProps> = ({
   if (!row) return null;
 
   const isPhoneValid = validPhone(normPhone(phone));
+
+  const handleApplySnippet = (snippetTpl: string) => {
+    const resolved = onFormatSnippet ? onFormatSnippet(row, snippetTpl) : snippetTpl;
+    if (snippetMode === 'replace' || !text.trim()) {
+      setText(resolved);
+      onNotify('Teks diganti dengan cuplikan cepat', 'info');
+      return;
+    }
+    const sigIdx = text.indexOf('Best Regards');
+    if (sigIdx > 0) {
+      const before = text.slice(0, sigIdx).trimEnd();
+      const after = text.slice(sigIdx);
+      setText(`${before}\n\n${resolved}\n\n${after}`);
+    } else {
+      setText(`${text.trimEnd()}\n\n${resolved}`);
+    }
+    onNotify('Cuplikan cepat disisipkan ke pesan', 'info');
+  };
 
   const handleCopy = async () => {
     try {
@@ -202,11 +233,58 @@ export const PreviewQueueModal: React.FC<PreviewQueueModalProps> = ({
             </button>
           </div>
 
+          {/* Quick WA Snippets Library */}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1.5 font-bold text-[var(--text)]">
+                <Zap className="h-3.5 w-3.5 text-[var(--accent)]" />
+                Balasan Cepat WA
+              </span>
+              <div className="inline-flex rounded-md border border-[var(--border)] bg-[var(--surface)] p-0.5 text-[10px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setSnippetMode('insert')}
+                  className={`rounded px-2 py-0.5 transition-colors whitespace-nowrap ${
+                    snippetMode === 'insert'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      : 'text-[var(--muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  Sisipkan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSnippetMode('replace')}
+                  className={`rounded px-2 py-0.5 transition-colors whitespace-nowrap ${
+                    snippetMode === 'replace'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      : 'text-[var(--muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  Ganti Isi
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_WA_SNIPPETS.map((snip) => (
+                <button
+                  key={snip.id}
+                  type="button"
+                  onClick={() => handleApplySnippet(snip.text)}
+                  title={snip.text}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                >
+                  + {snip.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
             spellCheck={false}
-            rows={15}
+            rows={13}
             className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 font-mono-num text-xs leading-relaxed text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
           />
 
@@ -643,6 +721,7 @@ interface TicketHistoryModalProps {
   notes: Record<string, string>;
   names: Record<string, string>;
   slaHoursThreshold: number;
+  slaRating1Hours?: number;
   slaWorkingHoursOnly?: boolean;
   slaHolidays?: string[];
   clientContacts?: Record<string, ClientContactOverride>;
@@ -733,6 +812,7 @@ export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
   notes,
   names,
   slaHoursThreshold,
+  slaRating1Hours,
   slaWorkingHoursOnly = true,
   slaHolidays = [],
   clientContacts,
@@ -747,7 +827,8 @@ export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
     sent,
     slaHoursThreshold,
     slaWorkingHoursOnly,
-    slaHolidays
+    slaHolidays,
+    slaRating1Hours
   );
   const n = ratingOf(row);
   const reqName = nameOf(row, names, clientContacts);
@@ -775,7 +856,7 @@ export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
               {sla.breached && (
                 <span className="inline-flex items-center gap-1 rounded-md bg-[var(--danger-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--danger)]">
                   <AlertTriangle className="h-3 w-3" />
-                  Prioritas SLA (&gt; {slaHoursThreshold} jam)
+                  Prioritas SLA (&gt; {sla.thresholdUsed} jam)
                 </span>
               )}
             </div>
@@ -844,7 +925,8 @@ export const TicketHistoryModal: React.FC<TicketHistoryModalProps> = ({
                       : 'Normal (Rating ≥ 3)'}
               </div>
               <div className="mt-0.5 text-[11px] text-[var(--muted)]">
-                Batas SLA: {slaHoursThreshold} jam ({slaWorkingHoursOnly ? 'jam kerja Sen–Sab 08–20 WIB' : 'kalender 24 jam'})
+                Batas SLA: {sla.thresholdUsed} jam{n === 1 ? ' (Khusus Rating 1)' : ''} ·{' '}
+                {slaWorkingHoursOnly ? 'jam kerja Sen–Sab 08–20 WIB' : 'kalender 24 jam'}
               </div>
             </div>
           </div>
@@ -1521,6 +1603,7 @@ interface FormEmbedModalProps {
   hasResponded: boolean;
   isLoadingSheet: boolean;
   onRefreshResponses: () => void;
+  onNotify?: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
   onClose: () => void;
 }
 
@@ -1530,8 +1613,39 @@ export const FormEmbedModal: React.FC<FormEmbedModalProps> = ({
   hasResponded,
   isLoadingSheet,
   onRefreshResponses,
+  onNotify,
   onClose,
 }) => {
+  const [showQr, setShowQr] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+
+  const externalUrl = row ? buildPrefilledFormUrl(row, false, formUrl) : '';
+  const embedUrl = row ? buildPrefilledFormUrl(row, true, formUrl) : '';
+
+  useEffect(() => {
+    setShowQr(false);
+    setQrDataUrl('');
+  }, [row]);
+
+  useEffect(() => {
+    if (!row || !showQr || !externalUrl) return;
+    let cancelled = false;
+    QRCode.toDataURL(externalUrl, {
+      width: 240,
+      margin: 2,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [row, showQr, externalUrl]);
+
   useEffect(() => {
     if (!row) return;
     const handler = (e: KeyboardEvent) => {
@@ -1543,8 +1657,14 @@ export const FormEmbedModal: React.FC<FormEmbedModalProps> = ({
 
   if (!row) return null;
 
-  const embedUrl = buildPrefilledFormUrl(row, true, formUrl);
-  const externalUrl = buildPrefilledFormUrl(row, false, formUrl);
+  const handleCopyFormUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(externalUrl);
+      onNotify?.('Link Google Form pre-fill disalin', 'success');
+    } catch {
+      onNotify?.('Gagal menyalin tautan form', 'warning');
+    }
+  };
 
   return (
     <div
@@ -1577,12 +1697,24 @@ export const FormEmbedModal: React.FC<FormEmbedModalProps> = ({
               – {row['Client Name']}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowQr((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                showQr
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+              }`}
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              QR Code Form
+            </button>
             <button
               type="button"
               onClick={onRefreshResponses}
               disabled={isLoadingSheet}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-50 whitespace-nowrap"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isLoadingSheet ? 'animate-spin' : ''}`} />
               Muat Ulang Respons
@@ -1590,7 +1722,7 @@ export const FormEmbedModal: React.FC<FormEmbedModalProps> = ({
             <button
               type="button"
               onClick={() => openExternalLink(externalUrl)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] whitespace-nowrap"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               Buka di Tab Baru
@@ -1605,6 +1737,51 @@ export const FormEmbedModal: React.FC<FormEmbedModalProps> = ({
             </button>
           </div>
         </div>
+
+        {showQr && (
+          <div className="flex flex-wrap items-center gap-4 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
+            {qrDataUrl ? (
+              <img
+                src={qrDataUrl}
+                alt={`QR Code Form CSAT ${row['Client Code']}`}
+                className="h-32 w-32 shrink-0 rounded-xl border border-[var(--border)] bg-white p-1.5"
+              />
+            ) : (
+              <div className="flex h-32 w-32 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--muted)]">
+                Membuat QR…
+              </div>
+            )}
+            <div className="min-w-0 flex-1 space-y-2 text-xs">
+              <div className="font-bold text-[var(--text)]">
+                QR Code Google Form Pre-fill ({row['Client Code']} – {row['Client Name']})
+              </div>
+              <p className="text-[11px] leading-relaxed text-[var(--muted)]">
+                Distributor dapat langsung memindai QR Code ini dengan kamera HP saat video call,
+                telepon, atau kunjungan lapangan tanpa perlu mengetik ulang tautan.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {qrDataUrl && (
+                  <a
+                    href={qrDataUrl}
+                    download={`qr-csat-${(row['Client Code'] || 'form').replace(/[^a-zA-Z0-9_-]/g, '')}.png`}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Unduh QR (.png)
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCopyFormUrl}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Salin Link Form
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-2 text-[11px] text-[var(--muted)]">
           Kode &amp; Nama Distributor sudah terisi otomatis pada formulir di bawah (cocok untuk pengisian langsung saat menelepon distributor). Jika form meminta login Google dan halaman di bawah tampak kosong, klik <strong className="text-[var(--text)]">Buka di Tab Baru</strong>.
@@ -1632,6 +1809,7 @@ interface RepeatCaseModalProps {
   resp: FormResponse[];
   respMap: RespColMap;
   slaHoursThreshold: number;
+  slaRating1Hours?: number;
   slaWorkingHoursOnly?: boolean;
   slaHolidays?: string[];
   clientContacts?: Record<string, ClientContactOverride>;
@@ -1650,6 +1828,7 @@ export const RepeatCaseModal: React.FC<RepeatCaseModalProps> = ({
   resp,
   respMap,
   slaHoursThreshold,
+  slaRating1Hours,
   slaWorkingHoursOnly = true,
   slaHolidays = [],
   clientContacts,
@@ -1755,7 +1934,8 @@ export const RepeatCaseModal: React.FC<RepeatCaseModalProps> = ({
               sent,
               slaHoursThreshold,
               slaWorkingHoursOnly,
-              slaHolidays
+              slaHolidays,
+              slaRating1Hours
             );
             const matches = findMatches(t, resp, respMap);
             const note = notes[k] || '';
@@ -1873,10 +2053,10 @@ export const RepeatCaseModal: React.FC<RepeatCaseModalProps> = ({
   );
 };
 
-/* ===== 12. Daily WhatsApp Digest Modal ===== */
+/* ===== 12. Daily & Weekly WhatsApp Digest Modal ===== */
 interface DailyDigestModalProps {
   open: boolean;
-  buildDigest: () => string;
+  buildDigest: (mode: DigestPeriodMode) => string;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
   onClose: () => void;
 }
@@ -1887,13 +2067,14 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
   onNotify,
   onClose,
 }) => {
+  const [periodMode, setPeriodMode] = useState<DigestPeriodMode>('daily');
   const [text, setText] = useState('');
 
   useEffect(() => {
     if (open) {
-      setText(buildDigest());
+      setText(buildDigest(periodMode));
     }
-  }, [open, buildDigest]);
+  }, [open, periodMode, buildDigest]);
 
   useEffect(() => {
     if (!open) return;
@@ -1909,7 +2090,12 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(text);
-      onNotify('Rekap harian disalin ke clipboard — siap ditempel ke grup WA Leader', 'success');
+      onNotify(
+        periodMode === 'weekly'
+          ? 'Rekap mingguan disalin ke clipboard — siap ditempel ke grup WA Leader'
+          : 'Rekap harian disalin ke clipboard — siap ditempel ke grup WA Leader',
+        'success'
+      );
     } catch {
       onNotify('Gagal menyalin otomatis, silakan salin manual dari kotak teks', 'warning');
     }
@@ -1925,31 +2111,61 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Rekap Harian WhatsApp Leader"
+        aria-label="Rekap Evaluasi WhatsApp Leader"
         className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
       >
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
           <div className="flex items-start gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
               <Share2 className="h-4.5 w-4.5" />
             </div>
             <div>
               <h2 className="text-base font-bold text-[var(--text)]">
-                Rekap Harian Siap Kirim ke WhatsApp
+                {periodMode === 'weekly'
+                  ? 'Rekap Mingguan (7 Hari) Siap Kirim ke WhatsApp'
+                  : 'Rekap Harian Siap Kirim ke WhatsApp'}
               </h2>
               <p className="mt-0.5 text-xs text-[var(--muted)]">
-                Ringkasan skor CSAT, progres tindak lanjut, lewat SLA, dan topik keluhan teratas.
+                {periodMode === 'weekly'
+                  ? 'Perbandingan performa 7 hari terakhir, Pareto root cause & top antrean per agent.'
+                  : 'Ringkasan skor CSAT, progres tindak lanjut, lewat SLA, dan topik keluhan teratas.'}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup modal rekap harian"
-            className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setPeriodMode('daily')}
+                className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                  periodMode === 'daily'
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'text-[var(--muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                Harian
+              </button>
+              <button
+                type="button"
+                onClick={() => setPeriodMode('weekly')}
+                className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                  periodMode === 'weekly'
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'text-[var(--muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                Mingguan (7 Hari)
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup modal rekap"
+              className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 space-y-2.5 overflow-y-auto p-5">
@@ -1961,7 +2177,7 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
             rows={15}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            aria-label="Teks rekap harian WhatsApp"
+            aria-label="Teks rekap WhatsApp"
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 font-mono-num text-xs leading-relaxed text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
           />
         </div>
@@ -1969,7 +2185,7 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3.5">
           <button
             type="button"
-            onClick={() => setText(buildDigest())}
+            onClick={() => setText(buildDigest(periodMode))}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -2481,6 +2697,7 @@ interface AutoDistributeModalProps {
   currentActorName: string;
   teamMemberNames: string[];
   slaHoursThreshold: number;
+  slaRating1Hours?: number;
   slaWorkingHoursOnly: boolean;
   slaHolidays: string[];
   onConfirmDistribute: (assignments: Array<{ row: TicketRow; pic: string }>) => void;
@@ -2497,6 +2714,7 @@ export const AutoDistributeModal: React.FC<AutoDistributeModalProps> = ({
   currentActorName,
   teamMemberNames,
   slaHoursThreshold,
+  slaRating1Hours,
   slaWorkingHoursOnly,
   slaHolidays,
   onConfirmDistribute,
@@ -2548,6 +2766,7 @@ export const AutoDistributeModal: React.FC<AutoDistributeModalProps> = ({
         onlyUnassigned,
         prioritizeLowAndSla,
         slaHoursThreshold,
+        slaRating1Hours,
         slaWorkingHoursOnly,
         slaHolidays,
       }),
@@ -2561,6 +2780,7 @@ export const AutoDistributeModal: React.FC<AutoDistributeModalProps> = ({
       onlyUnassigned,
       prioritizeLowAndSla,
       slaHoursThreshold,
+      slaRating1Hours,
       slaWorkingHoursOnly,
       slaHolidays,
     ]
@@ -2767,6 +2987,7 @@ interface DistributorHealthModalProps {
   resp: FormResponse[];
   respMap: RespColMap;
   slaHoursThreshold: number;
+  slaRating1Hours?: number;
   slaWorkingHoursOnly: boolean;
   slaHolidays: string[];
   onFilterClient: (clientCode: string) => void;
@@ -2784,6 +3005,7 @@ export const DistributorHealthModal: React.FC<DistributorHealthModalProps> = ({
   resp,
   respMap,
   slaHoursThreshold,
+  slaRating1Hours,
   slaWorkingHoursOnly,
   slaHolidays,
   onFilterClient,
@@ -2813,10 +3035,11 @@ export const DistributorHealthModal: React.FC<DistributorHealthModalProps> = ({
         resp,
         respMap,
         slaHoursThreshold,
+        slaRating1Hours,
         slaWorkingHoursOnly,
         slaHolidays,
       }),
-    [rows, statuses, sent, escalations, optOuts, resp, respMap, slaHoursThreshold, slaWorkingHoursOnly, slaHolidays]
+    [rows, statuses, sent, escalations, optOuts, resp, respMap, slaHoursThreshold, slaRating1Hours, slaWorkingHoursOnly, slaHolidays]
   );
 
   const filtered = React.useMemo(() => {
@@ -3034,11 +3257,13 @@ export const DistributorHealthModal: React.FC<DistributorHealthModalProps> = ({
 interface SlaHolidaysModalProps {
   open: boolean;
   slaHoursThreshold: number;
+  slaRating1Hours: number;
   fuDaysThreshold: number;
   slaWorkingHoursOnly: boolean;
   slaHolidays: string[];
   onSave: (patch: {
     slaHoursThreshold: number;
+    slaRating1Hours: number;
     fuDaysThreshold: number;
     slaWorkingHoursOnly: boolean;
     slaHolidays: string[];
@@ -3049,6 +3274,7 @@ interface SlaHolidaysModalProps {
 export const SlaHolidaysModal: React.FC<SlaHolidaysModalProps> = ({
   open,
   slaHoursThreshold,
+  slaRating1Hours,
   fuDaysThreshold,
   slaWorkingHoursOnly,
   slaHolidays,
@@ -3056,6 +3282,7 @@ export const SlaHolidaysModal: React.FC<SlaHolidaysModalProps> = ({
   onClose,
 }) => {
   const [hours, setHours] = useState(slaHoursThreshold);
+  const [r1Hours, setR1Hours] = useState(slaRating1Hours);
   const [fuDays, setFuDays] = useState(fuDaysThreshold);
   const [workOnly, setWorkOnly] = useState(slaWorkingHoursOnly);
   const [holidays, setHolidays] = useState<string[]>(slaHolidays);
@@ -3064,6 +3291,7 @@ export const SlaHolidaysModal: React.FC<SlaHolidaysModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setHours(slaHoursThreshold);
+    setR1Hours(slaRating1Hours);
     setFuDays(fuDaysThreshold);
     setWorkOnly(slaWorkingHoursOnly);
     setHolidays(slaHolidays);
@@ -3073,7 +3301,7 @@ export const SlaHolidaysModal: React.FC<SlaHolidaysModalProps> = ({
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [open, slaHoursThreshold, fuDaysThreshold, slaWorkingHoursOnly, slaHolidays, onClose]);
+  }, [open, slaHoursThreshold, slaRating1Hours, fuDaysThreshold, slaWorkingHoursOnly, slaHolidays, onClose]);
 
   if (!open) return null;
 
@@ -3113,11 +3341,10 @@ export const SlaHolidaysModal: React.FC<SlaHolidaysModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-[var(--text)]">
-                Kalender Libur Nasional &amp; Aturan SLA L1
+                Kalender Libur Nasional &amp; Aturan SLA Berjenjang L1
               </h2>
               <p className="mt-0.5 text-xs text-[var(--muted)]">
-                Tanggal libur nasional dikecualikan otomatis saat menghitung jam kerja SLA (Senin–Sabtu
-                08:00–20:00 WIB).
+                Atur batas SLA lebih ketat untuk Rating 1★ vs Rating 2★; tanggal libur otomatis dikecualikan.
               </p>
             </div>
           </div>
@@ -3132,9 +3359,20 @@ export const SlaHolidaysModal: React.FC<SlaHolidaysModalProps> = ({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-xs">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-xs">
             <label className="space-y-1">
-              <span className="font-semibold text-[var(--text)]">Batas SLA Prioritas (Jam)</span>
+              <span className="font-semibold text-[var(--danger)]">SLA Rating 1★ (Jam)</span>
+              <input
+                type="number"
+                min={1}
+                max={168}
+                value={r1Hours}
+                onChange={(e) => setR1Hours(Math.min(168, Math.max(1, Number(e.target.value) || 8)))}
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold text-[var(--text)]">SLA Rating 2★ (Jam)</span>
               <input
                 type="number"
                 min={1}
@@ -3145,7 +3383,7 @@ export const SlaHolidaysModal: React.FC<SlaHolidaysModalProps> = ({
               />
             </label>
             <label className="space-y-1">
-              <span className="font-semibold text-[var(--text)]">Batas Follow-up Ulang (Hari)</span>
+              <span className="font-semibold text-[var(--text)]">Follow-up Ulang (Hari)</span>
               <input
                 type="number"
                 min={1}
@@ -3155,7 +3393,7 @@ export const SlaHolidaysModal: React.FC<SlaHolidaysModalProps> = ({
                 className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
               />
             </label>
-            <label className="sm:col-span-2 flex cursor-pointer items-center gap-2 pt-1 font-medium text-[var(--text)]">
+            <label className="sm:col-span-3 flex cursor-pointer items-center gap-2 pt-1 font-medium text-[var(--text)]">
               <input
                 type="checkbox"
                 checked={workOnly}
@@ -3288,6 +3526,7 @@ export const SlaHolidaysModal: React.FC<SlaHolidaysModalProps> = ({
             onClick={() => {
               onSave({
                 slaHoursThreshold: hours,
+                slaRating1Hours: r1Hours,
                 fuDaysThreshold: fuDays,
                 slaWorkingHoursOnly: workOnly,
                 slaHolidays: holidays,
@@ -3506,3 +3745,345 @@ export const RootCauseModal: React.FC<RootCauseModalProps> = ({
     </div>
   );
 };
+
+/* ===== 19. Scheduled Follow-up Agenda & Quick Reschedule Modal (v3.1) ===== */
+interface FollowUpAgendaModalProps {
+  open: boolean;
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  followUpDue: Record<string, string>;
+  optOuts: Record<string, TicketOptOut>;
+  names: Record<string, string>;
+  phones: Record<string, string>;
+  clientContacts: Record<string, ClientContactOverride>;
+  assignees: Record<string, string>;
+  currentActorName: string;
+  onCallRow: (row: TicketRow) => void;
+  onSendReminderWaRow: (row: TicketRow) => void;
+  onReschedule: (row: TicketRow, nextDueIso: string, detail?: string) => void;
+  onMarkDone: (row: TicketRow) => void;
+  onClose: () => void;
+}
+
+export const FollowUpAgendaModal: React.FC<FollowUpAgendaModalProps> = ({
+  open,
+  rows,
+  statuses,
+  sent,
+  followUpDue,
+  optOuts,
+  names,
+  phones,
+  clientContacts,
+  assignees,
+  currentActorName,
+  onCallRow,
+  onSendReminderWaRow,
+  onReschedule,
+  onMarkDone,
+  onClose,
+}) => {
+  const [bucketFilter, setBucketFilter] = useState<'all' | FollowUpAgendaBucket>('all');
+  const [picFilter, setPicFilter] = useState<string>('all');
+  const [q, setQ] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [open, onClose]);
+
+  const agenda = React.useMemo(
+    () =>
+      getFollowUpAgendaItems({
+        rows,
+        statuses,
+        sent,
+        followUpDue,
+        optOuts,
+        names,
+        phones,
+        clientContacts,
+        assignees,
+      }),
+    [rows, statuses, sent, followUpDue, optOuts, names, phones, clientContacts, assignees]
+  );
+
+  const picChoices = React.useMemo(() => {
+    const s = new Set<string>();
+    agenda.all.forEach((item) => {
+      if (item.assignee) s.add(item.assignee);
+    });
+    return [...s].sort((a, b) => a.localeCompare(b, 'id'));
+  }, [agenda.all]);
+
+  const filtered = React.useMemo(() => {
+    const baseList =
+      bucketFilter === 'all'
+        ? agenda.all
+        : bucketFilter === 'overdue'
+          ? agenda.overdue
+          : bucketFilter === 'today'
+            ? agenda.today
+            : bucketFilter === 'tomorrow'
+              ? agenda.tomorrow
+              : agenda.upcoming;
+    const query = q.trim().toLowerCase();
+    return baseList.filter((item) => {
+      if (picFilter === '__mine') {
+        if (item.assignee.toLowerCase() !== currentActorName.trim().toLowerCase()) return false;
+      } else if (picFilter === '__unassigned') {
+        if (item.assignee) return false;
+      } else if (picFilter !== 'all') {
+        if (item.assignee !== picFilter) return false;
+      }
+      if (query) {
+        const hay = `${item.ticketNo} ${item.clientCode} ${item.clientName} ${item.reqName} ${item.assignee}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+  }, [agenda, bucketFilter, picFilter, currentActorName, q]);
+
+  if (!open) return null;
+
+  const bucketBadge = (bucket: FollowUpAgendaBucket) => {
+    if (bucket === 'overdue') {
+      return {
+        label: 'Terlewat',
+        cls: 'bg-[var(--danger-soft)] text-[var(--danger)] border-[var(--danger)]/35',
+      };
+    }
+    if (bucket === 'today') {
+      return {
+        label: 'Hari Ini',
+        cls: 'bg-[var(--warning-soft)] text-[var(--warning)] border-[var(--warning)]/35',
+      };
+    }
+    if (bucket === 'tomorrow') {
+      return {
+        label: 'Besok',
+        cls: 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/35',
+      };
+    }
+    return {
+      label: 'Mendatang',
+      cls: 'bg-[var(--surface-subtle)] text-[var(--muted)] border-[var(--border)]',
+    };
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Agenda Jadwal Follow-up & Telepon Ulang"
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--warning-soft)] text-[var(--warning)]">
+              <CalendarClock className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[var(--text)]">
+                Agenda Jadwal Follow-up &amp; Telepon Ulang ({agenda.all.length})
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                Kelompokkan janji follow-up aktif per waktu, hubungi langsung, atau geser jadwal dalam 1 klik.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup agenda follow-up"
+            className="rounded-lg border border-[var(--border)] p-1.5 text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { id: 'all' as const, label: `Semua (${agenda.all.length})` },
+              { id: 'overdue' as const, label: `Terlewat (${agenda.overdue.length})` },
+              { id: 'today' as const, label: `Hari Ini (${agenda.today.length})` },
+              { id: 'tomorrow' as const, label: `Besok (${agenda.tomorrow.length})` },
+              { id: 'upcoming' as const, label: `Mendatang (${agenda.upcoming.length})` },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setBucketFilter(tab.id)}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  bucketFilter === tab.id
+                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={picFilter}
+              onChange={(e) => setPicFilter(e.target.value)}
+              aria-label="Filter agenda berdasarkan PIC"
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+            >
+              <option value="all">Semua PIC</option>
+              <option value="__mine">PIC Saya ({currentActorName})</option>
+              <option value="__unassigned">Belum Diklaim</option>
+              {picChoices.map((pic) => (
+                <option key={pic} value={pic}>
+                  {pic}
+                </option>
+              ))}
+            </select>
+            <input
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Cari tiket / DT / PIC…"
+              className="w-44 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="flex-1 space-y-2.5 overflow-y-auto p-5">
+          {filtered.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-12 text-center text-xs text-[var(--muted)]">
+              Tidak ada jadwal follow-up aktif pada filter ini.
+            </div>
+          ) : (
+            filtered.map((item) => {
+              const badge = bucketBadge(item.bucket);
+              const phoneReady = validPhone(item.phone);
+              return (
+                <div
+                  key={item.ticketNo}
+                  className="flex flex-col gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase ${badge.cls}`}
+                      >
+                        {badge.label} · {item.dueLabel}
+                      </span>
+                      <span className="font-mono-num text-xs font-bold text-[var(--text)]">
+                        {item.ticketNo}
+                      </span>
+                      {item.rating !== null && (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-[var(--surface)] px-1.5 py-0.5 font-mono-num text-[11px] font-bold text-[var(--text)]">
+                          {item.rating}
+                          <Star className="h-3 w-3 fill-current text-[var(--warning)]" />
+                        </span>
+                      )}
+                      <span className="rounded bg-[var(--surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text)]">
+                        {item.status}
+                      </span>
+                      {item.assignee && (
+                        <span className="inline-flex items-center gap-1 rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+                          <UserCheck className="h-3 w-3" />
+                          {item.assignee}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-[var(--text)]">
+                      <strong>Ka {item.reqName}</strong>
+                      {phoneReady ? (
+                        <span className="font-mono-num text-[var(--muted)]"> (+{item.phone})</span>
+                      ) : (
+                        <span className="text-[var(--danger)]"> (No HP belum valid)</span>
+                      )}{' '}
+                      · <span className="font-mono-num">{item.clientCode}</span> – {item.clientName}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!phoneReady}
+                      onClick={() => onCallRow(item.row)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/45 bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <PhoneCall className="h-3 w-3" />
+                      Call
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!phoneReady}
+                      onClick={() => onSendReminderWaRow(item.row)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--warning)]/50 bg-[var(--warning-soft)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--warning)] hover:bg-[var(--warning)] hover:text-white disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <BellRing className="h-3 w-3" />
+                      Reminder WA
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onReschedule(
+                          item.row,
+                          shiftFollowUpIso(item.dueStr, { addHours: 1 }),
+                          'Geser jadwal follow-up +1 jam'
+                        )
+                      }
+                      className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono-num text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                    >
+                      +1 Jam
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onReschedule(
+                          item.row,
+                          shiftFollowUpIso(item.dueStr, { tomorrowHour: 9 }),
+                          'Geser jadwal follow-up ke besok 09:00'
+                        )
+                      }
+                      className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                    >
+                      Besok 09:00
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onMarkDone(item.row)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[var(--success)] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 whitespace-nowrap"
+                    >
+                      <Check className="h-3 w-3" />
+                      Selesai
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onReschedule(item.row, '', 'Hapus jadwal follow-up dari agenda')}
+                      title="Hapus jadwal follow-up"
+                      aria-label={`Hapus jadwal ${item.ticketNo}`}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5 text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+

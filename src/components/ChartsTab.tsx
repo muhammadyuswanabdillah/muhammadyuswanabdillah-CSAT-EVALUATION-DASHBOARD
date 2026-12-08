@@ -64,6 +64,7 @@ interface ChartsTabProps {
   optOuts?: Record<string, TicketOptOut>;
   rootCauses?: Record<string, TicketRootCause>;
   slaHoursThreshold?: number;
+  slaRating1Hours?: number;
   slaWorkingHoursOnly?: boolean;
   slaHolidays?: string[];
   target: number;
@@ -94,6 +95,7 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
   optOuts = {},
   rootCauses = {},
   slaHoursThreshold = 24,
+  slaRating1Hours = 8,
   slaWorkingHoursOnly = true,
   slaHolidays = [],
   target,
@@ -185,8 +187,15 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
           else if (st === 'Selesai') done++;
           else inProgress++;
           if (
-            getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly, slaHolidays)
-              .breached
+            getTicketSlaInfo(
+              r,
+              statuses,
+              sent,
+              slaHoursThreshold,
+              slaWorkingHoursOnly,
+              slaHolidays,
+              slaRating1Hours
+            ).breached
           ) {
             slaBreached++;
           }
@@ -196,7 +205,7 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
         const contactedPct = s.tot > 0 ? Math.round((contacted / s.tot) * 100) : 0;
         return { agent, s, pending, inProgress, done, contacted, slaBreached, donePct, contactedPct };
       });
-  }, [base, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly, slaHolidays]);
+  }, [base, statuses, sent, slaHoursThreshold, slaRating1Hours, slaWorkingHoursOnly, slaHolidays]);
 
   const channelFunnel = useMemo(
     () =>
@@ -230,6 +239,7 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
         resp,
         respMap,
         slaHoursThreshold,
+        slaRating1Hours,
         slaWorkingHoursOnly,
         slaHolidays,
       }),
@@ -242,6 +252,7 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
       resp,
       respMap,
       slaHoursThreshold,
+      slaRating1Hours,
       slaWorkingHoursOnly,
       slaHolidays,
     ]
@@ -858,7 +869,7 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="text-sm font-bold text-[var(--text)]">Perbandingan agent L1</h3>
             <span className="text-xs text-[var(--muted)]">
-              Mengikuti periode aktif · SLA &gt; {slaHoursThreshold} jam
+              Mengikuti periode aktif · SLA R1 &gt; {slaRating1Hours}j / R2 &gt; {slaHoursThreshold}j
               {slaWorkingHoursOnly ? ' kerja' : ''}
             </span>
           </div>
@@ -1490,6 +1501,7 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
                   resp,
                   respMap,
                   slaHoursThreshold,
+                  slaRating1Hours,
                   slaWorkingHoursOnly,
                   slaHolidays,
                 });

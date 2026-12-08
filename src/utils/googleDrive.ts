@@ -59,6 +59,7 @@ export interface DriveDatasetPayload {
     respUrl: string;
     target: number;
     slaHours?: number;
+    slaRating1Hours?: number;
     slaWorkingHoursOnly?: boolean;
     slaHolidays?: string[];
     followUpDue?: Record<string, string>;

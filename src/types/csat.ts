@@ -260,6 +260,7 @@ export interface TeamWorkspaceMeta {
   target: number;
   fuDaysThreshold: number;
   slaHoursThreshold: number;
+  slaRating1Hours?: number;
   slaWorkingHoursOnly?: boolean;
   slaHolidays?: string[];
   clientContacts?: Record<string, ClientContactOverride>;
@@ -331,5 +332,44 @@ export interface PeriodSnapshot {
   slaBreachCount: number;
   formResponseCount: number;
   topTopics: Array<{ topic: string; count: number }>;
+}
+
+export type DigestPeriodMode = 'daily' | 'weekly';
+
+export type FollowUpAgendaBucket = 'overdue' | 'today' | 'tomorrow' | 'upcoming';
+
+export interface FollowUpAgendaItem {
+  ticketNo: string;
+  clientCode: string;
+  clientName: string;
+  reqName: string;
+  phone: string;
+  assignee: string;
+  status: TicketStatus;
+  rating: number | null;
+  dueStr: string;
+  dueDateIso: string;
+  dueTime: string;
+  dueLabel: string;
+  bucket: FollowUpAgendaBucket;
+  row: TicketRow;
+}
+
+export interface PicWorkloadRow {
+  pic: string;
+  total: number;
+  pendingCount: number;
+  doneCount: number;
+  completionPct: number;
+  lowRatingCount: number;
+  slaBreachCount: number;
+  overdueFollowUpCount: number;
+  activeEscalationCount: number;
+}
+
+export interface QuickWaSnippet {
+  id: string;
+  label: string;
+  text: string;
 }
 

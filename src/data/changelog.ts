@@ -21,13 +21,70 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    id: '2026-12-07-v31',
+    date: '07 Desember 2026',
+    isoDate: '2026-12-07',
+    version: 'v3.1',
+    summary:
+      'Peluncuran v3.1 dengan Agenda Jadwal Follow-up & Geser Jadwal Cepat, Leaderboard & Beban Kerja PIC, Aksi Massal Tag Masalah & Atur Jadwal Follow-up, QR Code Google Form & Balasan Cepat WA, serta SLA Berjenjang Rating 1 vs 2 dan Rekap Mingguan (7 Hari) WA.',
+    isLatest: true,
+    items: [
+      {
+        id: 'upd-v31-followup-agenda',
+        category: 'Fitur Baru',
+        area: 'Tiket & Jadwal Follow-up',
+        title: 'Agenda Jadwal Follow-up & Geser Jadwal Cepat',
+        description:
+          'Menambahkan modal Agenda FU yang mengelompokkan seluruh janji follow-up aktif ke dalam Terlewat, Hari Ini, Besok, dan Mendatang dengan filter PIC serta aksi 1-klik.',
+        details: [
+          'Dapat dibuka langsung dari tombol Agenda FU di toolbar maupun banner peringatan jatuh tempo di atas tabel.',
+          'Mendukung aksi langsung Call, Reminder WA, geser jadwal +1 Jam atau Besok 09:00, tandai Selesai, hingga hapus jadwal dengan log riwayat otomatis.',
+        ],
+      },
+      {
+        id: 'upd-v31-pic-leaderboard',
+        category: 'Fitur Baru',
+        area: 'Tim & Scorecard',
+        title: 'Beban Kerja & Leaderboard PIC Follow-up',
+        description:
+          'Panel Scorecard kini memiliki switcher ke tab Leaderboard & Beban PIC untuk memantau antrean aktif, tingkat penyelesaian (%), rating ≤ 2, pelanggaran SLA, FU terlewat, dan eskalasi L2 aktif per PIC.',
+        details: [
+          'Menyediakan tombol Fokus Antrean PIC 1-klik untuk menyaring tabel ke tugas Belum/Dikirim milik PIC terkait maupun antrean Belum Diklaim.',
+        ],
+      },
+      {
+        id: 'upd-v31-bulk-tag-schedule',
+        category: 'Fitur Baru',
+        area: 'Aksi Massal Tabel',
+        title: 'Tag Masalah Massal & Atur Jadwal Follow-up Massal',
+        description:
+          'Memperluas toolbar seleksi massal dengan panel Tag Masalah Massal (kategori akar masalah, status perbaikan, action plan opsional) dan Jadwal FU Massal (pilih waktu kustom, Besok 09:00, +2 Hari, atau hapus jadwal).',
+      },
+      {
+        id: 'upd-v31-qr-and-quick-snippets',
+        category: 'Fitur Baru',
+        area: 'Google Form & Pratinjau WA',
+        title: 'QR Code Google Form (PNG) & Pustaka Balasan Cepat WA',
+        description:
+          'Modal Isi Form kini dapat menghasilkan QR Code siap pindai dan diunduh (.png) agar distributor lebih mudah mengisi form dari HP, serta modal Lihat/Edit & Antrean WA dibekali bar Balasan Cepat WA dengan mode Sisipkan atau Ganti Isi.',
+      },
+      {
+        id: 'upd-v31-tiered-sla-and-weekly-digest',
+        category: 'Fitur Baru',
+        area: 'SLA & Rekap WA Leader',
+        title: 'SLA Berjenjang Rating 1 vs 2 & Rekap Mingguan (7 Hari) WA',
+        description:
+          'Batas SLA kini dapat diatur terpisah untuk Rating 1★ (default 8 jam) dan Rating 2★ (default 24 jam) lengkap dengan sinkronisasi cloud & aturan Firestore, serta modal Rekap WA kini mendukung switcher Harian dan Mingguan (7 Hari).',
+      },
+    ],
+  },
+  {
     id: '2026-12-07-v30',
     date: '07 Desember 2026',
     isoDate: '2026-12-07',
     version: 'v3.0',
     summary:
       'Peluncuran v3.0 dengan sinkronisasi penuh Tim Cloud v3.0, pembagian tugas PIC otomatis (Auto-Distribute), Watchlist Kesehatan Distributor, kalender libur nasional & pengingat live jatuh tempo SLA/follow-up, Funnel Konversi Kanal CSAT, serta Tagging Kategori Masalah & Action Plan (Pareto Review).',
-    isLatest: true,
     items: [
       {
         id: 'upd-v30-cloud-sync-and-auto-distribute',

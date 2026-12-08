@@ -40,13 +40,19 @@ import {
   UserCog,
   Activity,
 } from 'lucide-react';
-import { STATUSES } from '../data/defaults';
+import {
+  ROOT_CAUSE_CATEGORIES,
+  ROOT_CAUSE_INTERNAL_STATUSES,
+  STATUSES,
+} from '../data/defaults';
 import type {
   BulkNoteMode,
   ClientContactOverride,
   FollowUpDueAlerts,
   FormResponse,
   RespColMap,
+  RootCauseCategory,
+  RootCauseInternalStatus,
   SortKey,
   TicketActivityEntry,
   TicketEscalation,
@@ -58,6 +64,7 @@ import type {
 import {
   ageDays,
   canEmail,
+  computePicWorkload,
   emailsOf,
   findMatches,
   getContactOverrideSource,
@@ -80,6 +87,7 @@ interface TicketsTabProps {
   selectedRatings: string[];
   selectedStatuses: string[];
   selectedAgents: string[];
+  selectedPic: string;
   dateFrom: string;
   dateTo: string;
   sortKey: SortKey;
@@ -107,6 +115,7 @@ interface TicketsTabProps {
   maxCaseLen: number;
   fuDaysThreshold: number;
   slaHoursThreshold: number;
+  slaRating1Hours: number;
   slaWorkingHoursOnly: boolean;
   slaHolidays: string[];
   pageSize: number;
@@ -114,6 +123,7 @@ interface TicketsTabProps {
   onChangeRatings: (v: string[]) => void;
   onChangeStatuses: (v: string[]) => void;
   onChangeAgents: (v: string[]) => void;
+  onChangePicFilter: (v: string) => void;
   onChangeDateFrom: (v: string) => void;
   onChangeDateTo: (v: string) => void;
   onClearAllFilters: () => void;
@@ -122,6 +132,7 @@ interface TicketsTabProps {
   onChangeMaxCaseLen: (v: number) => void;
   onChangeFuDays: (v: number) => void;
   onChangeSlaHours: (v: number) => void;
+  onChangeSlaRating1Hours: (v: number) => void;
   onChangeSlaWorkingHoursOnly: (v: boolean) => void;
   onChangePageSize: (v: number) => void;
   onChangeLocalActorName: (name: string) => void;
@@ -131,6 +142,15 @@ interface TicketsTabProps {
   onCommitNoteHistory: (row: TicketRow, prevNote: string, nextNote: string) => void;
   onBulkChangeStatus: (rowsToUpdate: TicketRow[], status: TicketStatus) => void;
   onBulkAddNote: (rowsToUpdate: TicketRow[], noteText: string, mode: BulkNoteMode) => void;
+  onBulkSetRootCause: (
+    rowsToUpdate: TicketRow[],
+    payload: {
+      category: RootCauseCategory;
+      internalStatus: RootCauseInternalStatus;
+      actionPlan: string;
+    }
+  ) => void;
+  onBulkSetFollowUpDue: (rowsToUpdate: TicketRow[], dueAt: string) => void;
   onAssignTickets: (rowsToUpdate: TicketRow[], assigneeName: string) => void;
   onOpenEscalation: (row: TicketRow) => void;
   onToggleOptOut: (rowsToUpdate: TicketRow[], enable: boolean, reason?: string) => void;
@@ -152,8 +172,10 @@ interface TicketsTabProps {
   onOpenAutoDistribute: () => void;
   onOpenDistributorHealth: () => void;
   onOpenSlaHolidays: () => void;
+  onOpenFollowUpAgenda: () => void;
   onDismissDueBanner: () => void;
   onFocusAgentTasks: (agent: string) => void;
+  onFocusPicTasks: (pic: string) => void;
 }
 
 export const TicketsTab: React.FC<TicketsTabProps> = ({
@@ -163,6 +185,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   selectedRatings,
   selectedStatuses,
   selectedAgents,
+  selectedPic,
   dateFrom,
   dateTo,
   sortKey,
@@ -190,6 +213,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   maxCaseLen,
   fuDaysThreshold,
   slaHoursThreshold,
+  slaRating1Hours,
   slaWorkingHoursOnly,
   slaHolidays,
   pageSize,
@@ -197,6 +221,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onChangeRatings,
   onChangeStatuses,
   onChangeAgents,
+  onChangePicFilter,
   onChangeDateFrom,
   onChangeDateTo,
   onClearAllFilters,
@@ -205,6 +230,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onChangeMaxCaseLen,
   onChangeFuDays,
   onChangeSlaHours,
+  onChangeSlaRating1Hours,
   onChangeSlaWorkingHoursOnly,
   onChangePageSize,
   onChangeLocalActorName,
@@ -214,6 +240,8 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onCommitNoteHistory,
   onBulkChangeStatus,
   onBulkAddNote,
+  onBulkSetRootCause,
+  onBulkSetFollowUpDue,
   onAssignTickets,
   onOpenEscalation,
   onToggleOptOut,
@@ -235,22 +263,31 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onOpenAutoDistribute,
   onOpenDistributorHealth,
   onOpenSlaHolidays,
+  onOpenFollowUpAgenda,
   onDismissDueBanner,
   onFocusAgentTasks,
+  onFocusPicTasks,
 }) => {
   const [ratingPopOpen, setRatingPopOpen] = useState(false);
   const [statusPopOpen, setStatusPopOpen] = useState(false);
   const [agentPopOpen, setAgentPopOpen] = useState(false);
   const [showScorecard, setShowScorecard] = useState(false);
+  const [scorecardTab, setScorecardTab] = useState<'agent' | 'pic'>('agent');
   const [editingScheduleTicketNo, setEditingScheduleTicketNo] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
   // Multi-select & bulk actions state
   const [selectedTicketNos, setSelectedTicketNos] = useState<string[]>([]);
   const [bulkStatusTarget, setBulkStatusTarget] = useState<TicketStatus>('Dibalas');
-  const [bulkNoteOpen, setBulkNoteOpen] = useState(false);
+  const [bulkPanel, setBulkPanel] = useState<'none' | 'note' | 'rootCause' | 'schedule'>('none');
   const [bulkNoteText, setBulkNoteText] = useState('');
   const [bulkNoteMode, setBulkNoteMode] = useState<BulkNoteMode>('append');
+  const [bulkRcCategory, setBulkRcCategory] = useState<RootCauseCategory>('Respon Lambat');
+  const [bulkRcStatus, setBulkRcStatus] = useState<RootCauseInternalStatus>('Terbuka');
+  const [bulkRcPlan, setBulkRcPlan] = useState('');
+  const [bulkScheduleDue, setBulkScheduleDue] = useState<string>(() =>
+    getDefaultFollowUpSlotIso(1, 9, 0)
+  );
   const [bulkAssigneeInput, setBulkAssigneeInput] = useState<string>(() => currentActorName || '');
   const [editingActor, setEditingActor] = useState(false);
   const [actorDraft, setActorDraft] = useState(currentActorName);
@@ -272,6 +309,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     selectedRatings,
     selectedStatuses,
     selectedAgents,
+    selectedPic,
     dateFrom,
     dateTo,
     sortKey,
@@ -422,8 +460,15 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     const nSla = rows.filter(
       (r) =>
         !optOuts[r['Ticket No']] &&
-        getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly, slaHolidays)
-          .breached
+        getTicketSlaInfo(
+          r,
+          statuses,
+          sent,
+          slaHoursThreshold,
+          slaWorkingHoursOnly,
+          slaHolidays,
+          slaRating1Hours
+        ).breached
     ).length;
     const nDueToday = rows.filter((r) => {
       if (optOuts[r['Ticket No']]) return false;
@@ -466,6 +511,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     sent,
     fuDaysThreshold,
     slaHoursThreshold,
+    slaRating1Hours,
     slaWorkingHoursOnly,
     slaHolidays,
     followUpDue,
@@ -476,6 +522,17 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     currentActorName,
     escalations,
   ]);
+
+  const scheduledAgendaCount = useMemo(
+    () =>
+      rows.filter(
+        (r) =>
+          !optOuts[r['Ticket No']] &&
+          statusOf(r, statuses, sent) !== 'Selesai' &&
+          Boolean(followUpDue[r['Ticket No']]?.trim())
+      ).length,
+    [rows, optOuts, statuses, sent, followUpDue]
+  );
 
   const agentScorecard = useMemo(() => {
     const map = new Map<
@@ -509,12 +566,20 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
       if (st === 'Belum' || st === 'Dikirim') cur.pending += 1;
       if (st === 'Dibalas' || st === 'Selesai') cur.resolved += 1;
       if (
-        getTicketSlaInfo(r, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly, slaHolidays)
-          .breached
+        !optOuts[k] &&
+        getTicketSlaInfo(
+          r,
+          statuses,
+          sent,
+          slaHoursThreshold,
+          slaWorkingHoursOnly,
+          slaHolidays,
+          slaRating1Hours
+        ).breached
       ) {
         cur.slaBreach += 1;
       }
-      if (st !== 'Selesai' && parseFollowUpDueStatus(followUpDue[k])?.isDueOrOverdue) {
+      if (!optOuts[k] && st !== 'Selesai' && parseFollowUpDueStatus(followUpDue[k])?.isDueOrOverdue) {
         cur.dueToday += 1;
       }
       map.set(agent, cur);
@@ -522,7 +587,47 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     return [...map.values()].sort(
       (a, b) => b.pending - a.pending || b.slaBreach - a.slaBreach || b.total - a.total
     );
-  }, [rows, statuses, sent, slaHoursThreshold, slaWorkingHoursOnly, slaHolidays, followUpDue]);
+  }, [
+    rows,
+    statuses,
+    sent,
+    optOuts,
+    slaHoursThreshold,
+    slaRating1Hours,
+    slaWorkingHoursOnly,
+    slaHolidays,
+    followUpDue,
+  ]);
+
+  const picWorkload = useMemo(
+    () =>
+      computePicWorkload({
+        rows,
+        statuses,
+        sent,
+        assignees,
+        followUpDue,
+        escalations,
+        optOuts,
+        slaHoursThreshold,
+        slaRating1Hours,
+        slaWorkingHoursOnly,
+        slaHolidays,
+      }),
+    [
+      rows,
+      statuses,
+      sent,
+      assignees,
+      followUpDue,
+      escalations,
+      optOuts,
+      slaHoursThreshold,
+      slaRating1Hours,
+      slaWorkingHoursOnly,
+      slaHolidays,
+    ]
+  );
 
   const toggleSort = (k: SortKey) => {
     if (sortKey === k) {
@@ -580,6 +685,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
     selectedRatings.length > 0 ||
     selectedStatuses.length > 0 ||
     selectedAgents.length > 0 ||
+    Boolean(selectedPic) ||
     Boolean(dateFrom) ||
     Boolean(dateTo);
 
@@ -685,7 +791,15 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenFollowUpAgenda}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--warning)]/60 bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+            >
+              <CalendarClock className="h-3.5 w-3.5 text-[var(--warning)]" />
+              Agenda FU ({scheduledAgendaCount})
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -732,7 +846,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
             accent: kpis.nFu > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]',
           },
           {
-            label: `Lewat SLA (>${slaHoursThreshold}j${slaWorkingHoursOnly ? ' kerja' : ''})`,
+            label: `Lewat SLA (R1>${slaRating1Hours}j · R2>${slaHoursThreshold}j${slaWorkingHoursOnly ? ' kerja' : ''})`,
             val: kpis.nSla,
             accent: kpis.nSla > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]',
           },
@@ -759,8 +873,8 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
         ))}
       </div>
 
-      {/* Collapsible Agent L1 Scorecard & Quick Focus */}
-      {agentScorecard.length > 0 && (
+      {/* Collapsible Agent L1 Scorecard & PIC Follow-up Leaderboard */}
+      {(agentScorecard.length > 0 || picWorkload.pics.length > 0) && (
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
           <button
             type="button"
@@ -771,10 +885,11 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <Award className="h-4 w-4 text-[var(--accent)] shrink-0" />
               <span className="text-xs font-bold text-[var(--text)]">
-                Scorecard &amp; Fokus Tugas per Agent L1 ({agentScorecard.length} Agent)
+                Scorecard Agent L1 ({agentScorecard.length}) &amp; Leaderboard PIC (
+                {picWorkload.pics.length})
               </span>
               <span className="hidden sm:inline text-[11px] text-[var(--muted)]">
-                · Ringkasan beban tiket, SLA &amp; progres tindak lanjut tiap agent
+                · Ringkasan beban tiket, SLA berjenjang &amp; progres tindak lanjut tim
               </span>
             </div>
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)]">
@@ -786,95 +901,285 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
           </button>
 
           {showScorecard && (
-            <div className="border-t border-[var(--border)] overflow-x-auto">
-              <table className="w-full min-w-[680px] border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
-                    <th className="px-4 py-2">Agent L1</th>
-                    <th className="px-3 py-2 text-right">Total</th>
-                    <th className="px-3 py-2 text-right">Rating ≤ 2</th>
-                    <th className="px-3 py-2 text-right">Belum/Dikirim</th>
-                    <th className="px-3 py-2 text-right">Selesai/Dibalas</th>
-                    <th className="px-3 py-2 text-right">Lewat SLA</th>
-                    <th className="px-3 py-2 text-right">Jatuh Tempo</th>
-                    <th className="px-4 py-2 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {agentScorecard.map((ag) => {
-                    const resolvedPct = ag.total > 0 ? Math.round((ag.resolved / ag.total) * 100) : 0;
-                    const isFocused =
-                      selectedAgents.length === 1 &&
-                      selectedAgents[0] === ag.agent &&
-                      selectedStatuses.slice().sort().join(',') === 'Belum,Dikirim';
-                    return (
-                      <tr
-                        key={ag.agent}
-                        className={`border-b border-[var(--border)] last:border-b-0 ${
-                          isFocused ? 'bg-[var(--accent-soft)]/35' : 'hover:bg-[var(--surface-subtle)]'
+            <div className="border-t border-[var(--border)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-2">
+                <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setScorecardTab('agent')}
+                    className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                      scorecardTab === 'agent'
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                        : 'text-[var(--muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    Scorecard Agent L1 ({agentScorecard.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScorecardTab('pic')}
+                    className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                      scorecardTab === 'pic'
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                        : 'text-[var(--muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    Leaderboard &amp; Beban PIC ({picWorkload.pics.length})
+                  </button>
+                </div>
+
+                {scorecardTab === 'pic' && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {picWorkload.unassignedPending > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedPic === '__unassigned') {
+                            onChangePicFilter('');
+                          } else {
+                            onFocusPicTasks('__unassigned');
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                          selectedPic === '__unassigned'
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                            : 'border-[var(--warning)]/50 bg-[var(--warning-soft)] text-[var(--warning)] hover:border-[var(--warning)]'
                         }`}
                       >
-                        <td className="px-4 py-2 font-semibold text-[var(--text)]">{ag.agent}</td>
-                        <td className="px-3 py-2 text-right font-mono-num text-[var(--text)]">
-                          {ag.total}
-                        </td>
-                        <td
-                          className={`px-3 py-2 text-right font-mono-num font-semibold ${
-                            ag.low > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]'
-                          }`}
-                        >
-                          {ag.low}
-                        </td>
-                        <td
-                          className={`px-3 py-2 text-right font-mono-num font-semibold ${
-                            ag.pending > 0 ? 'text-[var(--warning)]' : 'text-[var(--muted)]'
-                          }`}
-                        >
-                          {ag.pending}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono-num">
-                          <span className="font-semibold text-[var(--success)]">{resolvedPct}%</span>{' '}
-                          <span className="text-[var(--muted)]">({ag.resolved})</span>
-                        </td>
-                        <td
-                          className={`px-3 py-2 text-right font-mono-num font-semibold ${
-                            ag.slaBreach > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]'
-                          }`}
-                        >
-                          {ag.slaBreach}
-                        </td>
-                        <td
-                          className={`px-3 py-2 text-right font-mono-num font-semibold ${
-                            ag.dueToday > 0 ? 'text-[var(--warning)]' : 'text-[var(--muted)]'
-                          }`}
-                        >
-                          {ag.dueToday}
-                        </td>
-                        <td className="px-4 py-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isFocused) {
-                                onClearAllFilters();
-                              } else {
-                                onFocusAgentTasks(ag.agent);
-                              }
-                            }}
-                            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        Belum Diklaim: <span className="font-mono-num">{picWorkload.unassignedPending}</span>{' '}
+                        antrean ({picWorkload.unassignedSlaBreach} SLA)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onOpenAutoDistribute}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                    >
+                      <UserCog className="h-3 w-3" />
+                      Bagi Tugas PIC
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {scorecardTab === 'agent' ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                        <th className="px-4 py-2">Agent L1</th>
+                        <th className="px-3 py-2 text-right">Total</th>
+                        <th className="px-3 py-2 text-right">Rating ≤ 2</th>
+                        <th className="px-3 py-2 text-right">Belum/Dikirim</th>
+                        <th className="px-3 py-2 text-right">Selesai/Dibalas</th>
+                        <th className="px-3 py-2 text-right">Lewat SLA</th>
+                        <th className="px-3 py-2 text-right">Jatuh Tempo</th>
+                        <th className="px-4 py-2 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {agentScorecard.map((ag) => {
+                        const resolvedPct =
+                          ag.total > 0 ? Math.round((ag.resolved / ag.total) * 100) : 0;
+                        const isFocused =
+                          selectedAgents.length === 1 &&
+                          selectedAgents[0] === ag.agent &&
+                          selectedStatuses.slice().sort().join(',') === 'Belum,Dikirim';
+                        return (
+                          <tr
+                            key={ag.agent}
+                            className={`border-b border-[var(--border)] last:border-b-0 ${
                               isFocused
-                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
-                                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                                ? 'bg-[var(--accent-soft)]/35'
+                                : 'hover:bg-[var(--surface-subtle)]'
                             }`}
                           >
-                            <Crosshair className="h-3 w-3" />
-                            {isFocused ? 'Reset Fokus' : 'Fokus Tugas'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                            <td className="px-4 py-2 font-semibold text-[var(--text)]">{ag.agent}</td>
+                            <td className="px-3 py-2 text-right font-mono-num text-[var(--text)]">
+                              {ag.total}
+                            </td>
+                            <td
+                              className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                                ag.low > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]'
+                              }`}
+                            >
+                              {ag.low}
+                            </td>
+                            <td
+                              className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                                ag.pending > 0 ? 'text-[var(--warning)]' : 'text-[var(--muted)]'
+                              }`}
+                            >
+                              {ag.pending}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono-num">
+                              <span className="font-semibold text-[var(--success)]">
+                                {resolvedPct}%
+                              </span>{' '}
+                              <span className="text-[var(--muted)]">({ag.resolved})</span>
+                            </td>
+                            <td
+                              className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                                ag.slaBreach > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]'
+                              }`}
+                            >
+                              {ag.slaBreach}
+                            </td>
+                            <td
+                              className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                                ag.dueToday > 0 ? 'text-[var(--warning)]' : 'text-[var(--muted)]'
+                              }`}
+                            >
+                              {ag.dueToday}
+                            </td>
+                            <td className="px-4 py-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isFocused) {
+                                    onClearAllFilters();
+                                  } else {
+                                    onFocusAgentTasks(ag.agent);
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                  isFocused
+                                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                                }`}
+                              >
+                                <Crosshair className="h-3 w-3" />
+                                {isFocused ? 'Reset Fokus' : 'Fokus Tugas'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  {picWorkload.pics.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-[var(--muted)]">
+                      Belum ada tiket yang diklaim ke PIC. Klik <strong>Ambil</strong> di baris
+                      tiket atau gunakan <strong>Bagi Tugas PIC</strong>.
+                    </div>
+                  ) : (
+                    <table className="w-full min-w-[760px] border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                          <th className="px-4 py-2">PIC Follow-up</th>
+                          <th className="px-3 py-2 text-right">Total</th>
+                          <th className="px-3 py-2 text-right">Antrean Aktif</th>
+                          <th className="px-3 py-2 text-right">Tuntas</th>
+                          <th className="px-3 py-2 text-right">Rating ≤ 2</th>
+                          <th className="px-3 py-2 text-right">Lewat SLA</th>
+                          <th className="px-3 py-2 text-right">FU Terlewat</th>
+                          <th className="px-3 py-2 text-right">L2 Aktif</th>
+                          <th className="px-4 py-2 text-right">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {picWorkload.pics.map((p) => {
+                          const isPicFocused = selectedPic === p.pic;
+                          return (
+                            <tr
+                              key={p.pic}
+                              className={`border-b border-[var(--border)] last:border-b-0 ${
+                                isPicFocused
+                                  ? 'bg-[var(--accent-soft)]/35'
+                                  : 'hover:bg-[var(--surface-subtle)]'
+                              }`}
+                            >
+                              <td className="px-4 py-2 font-semibold text-[var(--text)]">
+                                {p.pic}
+                                {p.pic.toLowerCase() === currentActorName.trim().toLowerCase() && (
+                                  <span className="ml-1.5 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent)]">
+                                    Saya
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono-num text-[var(--text)]">
+                                {p.total}
+                              </td>
+                              <td
+                                className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                                  p.pendingCount > 0 ? 'text-[var(--warning)]' : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {p.pendingCount}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono-num">
+                                <span className="font-semibold text-[var(--success)]">
+                                  {p.completionPct}%
+                                </span>{' '}
+                                <span className="text-[var(--muted)]">({p.doneCount})</span>
+                              </td>
+                              <td
+                                className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                                  p.lowRatingCount > 0
+                                    ? 'text-[var(--danger)]'
+                                    : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {p.lowRatingCount}
+                              </td>
+                              <td
+                                className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                                  p.slaBreachCount > 0
+                                    ? 'text-[var(--danger)]'
+                                    : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {p.slaBreachCount}
+                              </td>
+                              <td
+                                className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                                  p.overdueFollowUpCount > 0
+                                    ? 'text-[var(--danger)]'
+                                    : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {p.overdueFollowUpCount}
+                              </td>
+                              <td
+                                className={`px-3 py-2 text-right font-mono-num font-semibold ${
+                                  p.activeEscalationCount > 0
+                                    ? 'text-[var(--warning)]'
+                                    : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {p.activeEscalationCount}
+                              </td>
+                              <td className="px-4 py-2 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isPicFocused) {
+                                      onClearAllFilters();
+                                    } else {
+                                      onFocusPicTasks(p.pic);
+                                    }
+                                  }}
+                                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                    isPicFocused
+                                      ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                                  }`}
+                                >
+                                  <Crosshair className="h-3 w-3" />
+                                  {isPicFocused ? 'Reset Fokus' : 'Fokus Antrean PIC'}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1127,11 +1432,25 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
               </button>
             )}
 
+            {selectedPic && (
+              <button
+                type="button"
+                onClick={() => onChangePicFilter('')}
+                title="Hapus filter PIC aktif"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] px-2.5 py-1.5 text-xs font-semibold text-[var(--accent)] hover:opacity-85 whitespace-nowrap"
+              >
+                <span>
+                  PIC: {selectedPic === '__unassigned' ? 'Belum Diklaim' : selectedPic}
+                </span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+
             {hasAnyFilter && (
               <button
                 type="button"
                 onClick={onClearAllFilters}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)]"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--muted)] hover:border-[var(--text)] hover:text-[var(--text)] whitespace-nowrap"
               >
                 <RotateCcw className="h-3 w-3" />
                 Reset Filter
@@ -1447,18 +1766,29 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
               <span>hari belum dibalas</span>
             </label>
 
-            <label className="inline-flex items-center gap-2">
-              <span>SLA prioritas &gt;</span>
+            <div className="inline-flex flex-wrap items-center gap-1.5">
+              <span>SLA R1 &gt;</span>
+              <input
+                type="number"
+                min={1}
+                max={168}
+                value={slaRating1Hours}
+                onChange={(e) => onChangeSlaRating1Hours(Math.max(1, Number(e.target.value) || 8))}
+                aria-label="Batas SLA Rating 1 (jam)"
+                className="w-14 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 text-center font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+              />
+              <span>j · R2 &gt;</span>
               <input
                 type="number"
                 min={1}
                 max={168}
                 value={slaHoursThreshold}
                 onChange={(e) => onChangeSlaHours(Math.max(1, Number(e.target.value) || 24))}
+                aria-label="Batas SLA Rating 2 (jam)"
                 className="w-14 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 text-center font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
               />
               <span>jam</span>
-            </label>
+            </div>
 
             <label
               className="inline-flex items-center gap-1.5 cursor-pointer"
@@ -1475,6 +1805,20 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenFollowUpAgenda}
+              title="Buka agenda jadwal follow-up & telepon ulang (Terlewat, Hari Ini, Besok, Mendatang)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--warning)] hover:text-[var(--warning)] whitespace-nowrap"
+            >
+              <CalendarClock className="h-3.5 w-3.5" />
+              <span>Agenda FU</span>
+              {scheduledAgendaCount > 0 && (
+                <span className="rounded bg-[var(--warning-soft)] px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-[var(--warning)]">
+                  {scheduledAgendaCount}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={onOpenDistributorHealth}
@@ -1496,7 +1840,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
             <button
               type="button"
               onClick={onOpenSlaHolidays}
-              title="Atur jam batas SLA, follow-up, dan daftar libur nasional agar dikecualikan dari hitungan jam kerja"
+              title="Atur jam batas SLA R1/R2, follow-up, dan daftar libur nasional agar dikecualikan dari hitungan jam kerja"
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
             >
               <CalendarOff className="h-3.5 w-3.5" />
@@ -1519,11 +1863,11 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
             <button
               type="button"
               onClick={onOpenDailyDigest}
-              title="Buat ringkasan evaluasi harian siap tempel atau kirim ke grup WhatsApp Leader"
+              title="Buat ringkasan evaluasi Harian atau Mingguan (7 Hari) siap tempel ke grup WhatsApp Leader"
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
             >
               <Share2 className="h-3.5 w-3.5" />
-              Rekap Harian WA
+              Rekap WA
             </button>
             {fuQueueIndices.length > 0 && (
               <button
@@ -1571,7 +1915,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                 type="button"
                 onClick={() => {
                   setSelectedTicketNos([]);
-                  setBulkNoteOpen(false);
+                  setBulkPanel('none');
                 }}
                 className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-medium text-[var(--muted)] hover:text-[var(--text)]"
               >
@@ -1610,14 +1954,40 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
 
               <button
                 type="button"
-                onClick={() => setBulkNoteOpen((o) => !o)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  bulkNoteOpen
+                onClick={() => setBulkPanel((p) => (p === 'note' ? 'none' : 'note'))}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  bulkPanel === 'note'
                     ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
                     : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]'
                 }`}
               >
                 Catatan Massal
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBulkPanel((p) => (p === 'rootCause' ? 'none' : 'rootCause'))}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  bulkPanel === 'rootCause'
+                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]'
+                }`}
+              >
+                <Tags className="h-3.5 w-3.5" />
+                Tag Masalah
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBulkPanel((p) => (p === 'schedule' ? 'none' : 'schedule'))}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  bulkPanel === 'schedule'
+                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]'
+                }`}
+              >
+                <CalendarClock className="h-3.5 w-3.5" />
+                Jadwal FU
               </button>
 
               <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1">
@@ -1681,7 +2051,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
             </div>
           </div>
 
-          {bulkNoteOpen && (
+          {bulkPanel === 'note' && (
             <div className="flex flex-col gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 sm:flex-row sm:items-end">
               <div className="flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1728,11 +2098,136 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                       bulkNoteMode
                     );
                     setBulkNoteText('');
-                    setBulkNoteOpen(false);
+                    setBulkPanel('none');
                   }}
                   className="rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
                 >
                   Simpan Catatan
+                </button>
+              </div>
+            </div>
+          )}
+
+          {bulkPanel === 'rootCause' && (
+            <div className="space-y-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--text)]">
+                  Tag Masalah Massal untuk {selectedRowEntries.length} tiket terpilih
+                </span>
+                <select
+                  value={bulkRcStatus}
+                  onChange={(e) => setBulkRcStatus(e.target.value as RootCauseInternalStatus)}
+                  aria-label="Status perbaikan root cause massal"
+                  className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs font-semibold text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                >
+                  {ROOT_CAUSE_INTERNAL_STATUSES.map((st) => (
+                    <option key={st} value={st}>
+                      Status: {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {ROOT_CAUSE_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setBulkRcCategory(cat)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      bulkRcCategory === cat
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)] hover:border-[var(--accent)]/60'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  type="text"
+                  value={bulkRcPlan}
+                  onChange={(e) => setBulkRcPlan(e.target.value)}
+                  placeholder="Rencana perbaikan / Action Plan internal (opsional)…"
+                  className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBulkSetRootCause(
+                      selectedRowEntries.map((x) => x.r),
+                      {
+                        category: bulkRcCategory,
+                        internalStatus: bulkRcStatus,
+                        actionPlan: bulkRcPlan.trim(),
+                      }
+                    );
+                    setBulkRcPlan('');
+                    setBulkPanel('none');
+                  }}
+                  className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] whitespace-nowrap"
+                >
+                  Simpan Tag Massal
+                </button>
+              </div>
+            </div>
+          )}
+
+          {bulkPanel === 'schedule' && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-[var(--text)]">
+                  Atur Jadwal Follow-up ({selectedRowEntries.length} tiket):
+                </span>
+                <input
+                  type="datetime-local"
+                  value={bulkScheduleDue}
+                  onChange={(e) => setBulkScheduleDue(e.target.value)}
+                  aria-label="Jadwal follow-up massal"
+                  className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 font-mono-num text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setBulkScheduleDue(getDefaultFollowUpSlotIso(1, 9, 0))}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  Besok 09:00
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkScheduleDue(getDefaultFollowUpSlotIso(2, 9, 0))}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  +2 Hari
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBulkSetFollowUpDue(
+                      selectedRowEntries.map((x) => x.r),
+                      ''
+                    );
+                    setBulkPanel('none');
+                  }}
+                  className="rounded-lg border border-[var(--danger)]/40 bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--danger)] hover:bg-[var(--danger-soft)] whitespace-nowrap"
+                >
+                  Hapus Jadwal
+                </button>
+                <button
+                  type="button"
+                  disabled={!bulkScheduleDue}
+                  onClick={() => {
+                    onBulkSetFollowUpDue(
+                      selectedRowEntries.map((x) => x.r),
+                      bulkScheduleDue
+                    );
+                    setBulkPanel('none');
+                  }}
+                  className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-45 whitespace-nowrap"
+                >
+                  Simpan Jadwal
                 </button>
               </div>
             </div>
@@ -1928,7 +2423,8 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                   sent,
                   slaHoursThreshold,
                   slaWorkingHoursOnly,
-                  slaHolidays
+                  slaHolidays,
+                  slaRating1Hours
                 );
                 const rootCause = rootCauses[k];
                 const dueInfo = parseFollowUpDueStatus(followUpDue[k]);
@@ -1969,7 +2465,7 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                       </div>
                       {!isOptOut && sla.breached && (
                         <div
-                          title={`Tiket rating rendah belum ditindaklanjuti selama ${sla.elapsedLabel} (batas SLA ${slaHoursThreshold} jam)`}
+                          title={`Tiket rating ${n ?? '≤2'}★ belum ditindaklanjuti selama ${sla.elapsedLabel} (batas SLA ${sla.thresholdUsed} jam)`}
                           className="mt-1 inline-flex items-center gap-1 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--danger)]"
                         >
                           <AlertTriangle className="h-3 w-3 shrink-0" />

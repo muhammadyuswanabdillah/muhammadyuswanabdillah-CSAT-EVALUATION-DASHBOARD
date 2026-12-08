@@ -157,6 +157,10 @@
           "type": "number",
           "description": "Low-rating SLA breach threshold in hours (1 to 168)."
         },
+        "slaRating1Hours": {
+          "type": "number",
+          "description": "Optional tighter SLA breach threshold in hours specifically for Rating 1 tickets (1 to 168)."
+        },
         "slaWorkingHoursOnly": {
           "type": "boolean",
           "description": "Whether SLA uses L1 working hours (Mon-Sat 08:00-20:00 WIB) excluding holidays."

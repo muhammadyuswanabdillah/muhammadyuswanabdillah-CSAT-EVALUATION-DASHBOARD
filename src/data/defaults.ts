@@ -1,6 +1,7 @@
 import type {
   AccentKey,
   LayoutMode,
+  QuickWaSnippet,
   RootCauseCategory,
   RootCauseInternalStatus,
   TicketRow,
@@ -234,6 +235,7 @@ export const STORAGE_KEYS = {
   GITHUB_BANNERS: 'csat_wa_github_banners_v1',
   FU_DAYS: 'csat_fu_days',
   SLA_HOURS: 'csat_sla_hours',
+  SLA_R1_HOURS: 'csat_sla_rating1_hours_v1',
   SLA_WORK_HOURS: 'csat_sla_work_hours_v1',
   SLA_HOLIDAYS: 'csat_sla_holidays_v1',
   FU_SCHEDULE: 'csat_fu_schedule_v1',
@@ -277,6 +279,7 @@ export const STORE_LABELS: Record<string, string> = {
   csat_wa_target_v1: 'Target CSAT',
   csat_fu_days: 'Batas follow-up',
   csat_sla_hours: 'Batas SLA (jam)',
+  csat_sla_rating1_hours_v1: 'Batas SLA khusus Rating 1 (jam)',
   csat_sla_work_hours_v1: 'SLA hanya hitung jam kerja L1',
   csat_sla_holidays_v1: 'Daftar tanggal libur nasional SLA',
   csat_fu_schedule_v1: 'Jadwal follow-up & telepon ulang',
@@ -483,3 +486,34 @@ export const LAYOUT_OPTIONS: { key: LayoutMode; label: string; desc: string }[] 
   { key: 'topnav', label: 'Top Nav', desc: 'Menu atas horizontal & tabel lebih lebar' },
   { key: 'compact', label: 'Fokus', desc: 'Rail ikon ramping & baris lebih ringkas' },
 ];
+
+export const DEFAULT_SLA_RATING1_HOURS = 8;
+
+export const QUICK_WA_SNIPPETS: QuickWaSnippet[] = [
+  {
+    id: 'apology',
+    label: 'Maaf Gangguan Sistem',
+    text: 'Mohon maaf atas ketidaknyamanan terkait kendala pada tiket {tiket} ({dt_name}). Masukan dari Ka {nama} sudah kami teruskan untuk perbaikan agar respons ke depannya jauh lebih cepat.',
+  },
+  {
+    id: 'confirm',
+    label: 'Konfirmasi Tindak Lanjut',
+    text: 'Halo Ka {nama}, kami ingin memastikan kembali apakah kendala pada tiket {tiket} saat ini sudah teratasi dengan baik atau masih ada hal yang perlu kami bantu?',
+  },
+  {
+    id: 'guide_form',
+    label: 'Panduan Isi Form',
+    text: 'Untuk melengkapi evaluasi layanan L1 DMS (< 1 menit), Ka {nama} dapat mengisi formulir resmi melalui tautan berikut:\n{link_form}',
+  },
+  {
+    id: 'praise',
+    label: 'Apresiasi Rating Positif',
+    text: 'Terima kasih banyak Ka {nama} atas kepercayaan dan apresiasi positif terhadap pelayanan tim L1 DMS pada tiket {tiket}.',
+  },
+  {
+    id: 'closing',
+    label: 'Penutup Kasus Selesai',
+    text: 'Baik Ka {nama}, terima kasih atas waktu dan masukannya. Evaluasi tiket {tiket} kami catat selesai ditindaklanjuti. Jangan ragu menghubungi kami kembali bila ada kendala baru.',
+  },
+];
+

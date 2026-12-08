@@ -41,6 +41,7 @@ import {
   DEFAULT_EMAIL_SUBJECT,
   DEFAULT_FOLLOWUP_TEMPLATE,
   DEFAULT_REMINDER_TEMPLATE,
+  DEFAULT_SLA_RATING1_HOURS,
   DEFAULT_SOURCE,
   DEFAULT_TEMPLATE,
   FORM_URL,
@@ -94,12 +95,14 @@ import {
   buildFollowupMessage,
   buildMessage,
   buildReminderMessage,
+  buildWeeklyDigestText,
   canEmail,
   computeUploadMergeDiff,
   describeActiveTicketFilters,
   detectCols,
   detectDateOrder,
   emailsOf,
+  fillTemplate,
   filterAndSortTickets,
   findMatchedTicketsForResp,
   findMatches,
@@ -143,6 +146,7 @@ import {
   DailyDigestModal,
   DistributorHealthModal,
   EscalationModal,
+  FollowUpAgendaModal,
   FormEmbedModal,
   FormResponseNotificationModal,
   PresentationModal,
@@ -452,6 +456,15 @@ export default function App() {
     }
   });
 
+  const [slaRating1Hours, setSlaRating1Hours] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem(STORAGE_KEYS.SLA_R1_HOURS));
+      return v >= 1 && v <= 168 ? v : DEFAULT_SLA_RATING1_HOURS;
+    } catch {
+      return DEFAULT_SLA_RATING1_HOURS;
+    }
+  });
+
   const [slaWorkingHoursOnly, setSlaWorkingHoursOnly] = useState<boolean>(() => {
     try {
       return localStorage.getItem(STORAGE_KEYS.SLA_WORK_HOURS) !== '0';
@@ -507,6 +520,7 @@ export default function App() {
   const [ticketRatings, setTicketRatings] = useState<string[]>([]);
   const [ticketStatuses, setTicketStatuses] = useState<string[]>([]);
   const [ticketAgents, setTicketAgents] = useState<string[]>([]);
+  const [ticketPic, setTicketPic] = useState('');
   const [ticketDateFrom, setTicketDateFrom] = useState('');
   const [ticketDateTo, setTicketDateTo] = useState('');
   const [ticketSortKey, setTicketSortKey] = useState<SortKey>('');
@@ -527,7 +541,8 @@ export default function App() {
         ticketStatuses,
         ticketAgents,
         ticketDateFrom,
-        ticketDateTo
+        ticketDateTo,
+        ticketPic
       ),
     [
       debouncedTicketSearch,
@@ -536,6 +551,7 @@ export default function App() {
       ticketAgents,
       ticketDateFrom,
       ticketDateTo,
+      ticketPic,
     ]
   );
 
@@ -545,6 +561,7 @@ export default function App() {
     setTicketRatings([]);
     setTicketStatuses([]);
     setTicketAgents([]);
+    setTicketPic('');
     setTicketDateFrom('');
     setTicketDateTo('');
   }, []);
@@ -642,6 +659,7 @@ export default function App() {
   const [autoDistributeOpen, setAutoDistributeOpen] = useState(false);
   const [distributorHealthOpen, setDistributorHealthOpen] = useState(false);
   const [slaHolidaysOpen, setSlaHolidaysOpen] = useState(false);
+  const [followUpAgendaOpen, setFollowUpAgendaOpen] = useState(false);
   const [rootCauseTarget, setRootCauseTarget] = useState<TicketRow | null>(null);
   const [pendingUploadMerge, setPendingUploadMerge] = useState<UploadMergeAnalysis | null>(null);
   const [storageOpen, setStorageOpen] = useState(false);
@@ -718,6 +736,7 @@ export default function App() {
         selectedRatings: ticketRatings,
         selectedStatuses: ticketStatuses,
         selectedAgents: ticketAgents,
+        selectedPic: ticketPic,
         dateFrom: ticketDateFrom,
         dateTo: ticketDateTo,
         sortKey: ticketSortKey,
@@ -729,6 +748,7 @@ export default function App() {
         sent,
         fuDaysThreshold,
         slaHoursThreshold,
+        slaRating1Hours,
         followUpDue,
         slaWorkingHoursOnly,
         slaHolidays,
@@ -745,6 +765,7 @@ export default function App() {
       ticketRatings,
       ticketStatuses,
       ticketAgents,
+      ticketPic,
       ticketDateFrom,
       ticketDateTo,
       ticketSortKey,
@@ -756,6 +777,7 @@ export default function App() {
       sent,
       fuDaysThreshold,
       slaHoursThreshold,
+      slaRating1Hours,
       followUpDue,
       slaWorkingHoursOnly,
       slaHolidays,
@@ -1078,6 +1100,20 @@ export default function App() {
           );
           try {
             localStorage.setItem(STORAGE_KEYS.SLA_HOURS, String(meta.slaHoursThreshold));
+          } catch {
+            // ignore
+          }
+        }
+        if (
+          typeof meta.slaRating1Hours === 'number' &&
+          meta.slaRating1Hours >= 1 &&
+          meta.slaRating1Hours <= 168
+        ) {
+          setSlaRating1Hours((prev) =>
+            prev !== meta.slaRating1Hours ? meta.slaRating1Hours! : prev
+          );
+          try {
+            localStorage.setItem(STORAGE_KEYS.SLA_R1_HOURS, String(meta.slaRating1Hours));
           } catch {
             // ignore
           }
@@ -1418,6 +1454,7 @@ export default function App() {
         target,
         fuDaysThreshold,
         slaHoursThreshold,
+        slaRating1Hours,
         slaWorkingHoursOnly,
         slaHolidays,
         clientContacts,
@@ -1583,6 +1620,7 @@ export default function App() {
         target,
         fuDaysThreshold,
         slaHoursThreshold,
+        slaRating1Hours,
         slaWorkingHoursOnly,
         slaHolidays,
         clientContacts,
@@ -1935,6 +1973,7 @@ export default function App() {
               respUrl,
               target,
               slaHours: slaHoursThreshold,
+              slaRating1Hours,
               slaWorkingHoursOnly,
               slaHolidays,
               followUpDue,
@@ -1968,6 +2007,7 @@ export default function App() {
       respUrl,
       target,
       slaHoursThreshold,
+      slaRating1Hours,
       slaWorkingHoursOnly,
       slaHolidays,
       followUpDue,
@@ -2001,6 +2041,7 @@ export default function App() {
         formUrl,
         respUrl,
         slaHoursThreshold,
+        slaRating1Hours,
         slaWorkingHoursOnly,
         slaHolidays,
         followUpDue,
@@ -2030,6 +2071,7 @@ export default function App() {
       formUrl,
       respUrl,
       slaHoursThreshold,
+      slaRating1Hours,
       slaWorkingHoursOnly,
       slaHolidays,
       followUpDue,
@@ -2259,6 +2301,9 @@ export default function App() {
             if (typeof w.slaHours === 'number' && w.slaHours >= 1) {
               setSlaHoursThreshold(w.slaHours);
             }
+            if (typeof w.slaRating1Hours === 'number' && w.slaRating1Hours >= 1) {
+              setSlaRating1Hours(w.slaRating1Hours);
+            }
             if (typeof w.slaWorkingHoursOnly === 'boolean') {
               setSlaWorkingHoursOnly(w.slaWorkingHoursOnly);
             }
@@ -2340,6 +2385,9 @@ export default function App() {
               }
               if (typeof w.slaHours === 'number' && w.slaHours >= 1) {
                 localStorage.setItem(STORAGE_KEYS.SLA_HOURS, String(w.slaHours));
+              }
+              if (typeof w.slaRating1Hours === 'number' && w.slaRating1Hours >= 1) {
+                localStorage.setItem(STORAGE_KEYS.SLA_R1_HOURS, String(w.slaRating1Hours));
               }
               if (typeof w.slaWorkingHoursOnly === 'boolean') {
                 localStorage.setItem(
@@ -3361,10 +3409,189 @@ export default function App() {
   };
 
   const handleFocusAgentTasks = useCallback((agent: string) => {
+    setTicketPic('');
     setTicketAgents([agent]);
     setTicketStatuses(['Belum', 'Dikirim']);
     setTicketRatings([]);
   }, []);
+
+  const handleFocusPicTasks = useCallback((pic: string) => {
+    setTicketAgents([]);
+    setTicketRatings([]);
+    setTicketSearch('');
+    setDebouncedTicketSearch('');
+    setTicketPic(pic);
+    setTicketStatuses(['Belum', 'Dikirim']);
+  }, []);
+
+  const handleBulkSetRootCause = useCallback(
+    (
+      rowsToUpdate: TicketRow[],
+      payload: {
+        category: RootCauseCategory;
+        internalStatus: RootCauseInternalStatus;
+        actionPlan: string;
+      }
+    ) => {
+      if (!rowsToUpdate.length) return;
+      const at = formatActivityTime();
+      const nextAll = { ...rootCauses };
+      const logs: Array<{
+        ticketNo: string;
+        type: TicketActivityType;
+        detail: string;
+        entry: TicketActivityEntry;
+      }> = [];
+      const syncItems: TicketSyncInput[] = [];
+
+      rowsToUpdate.forEach((row, idx) => {
+        const k = row['Ticket No'];
+        const nextRc: TicketRootCause = {
+          category: payload.category,
+          actionPlan: payload.actionPlan.trim(),
+          internalStatus: payload.internalStatus,
+          updatedAt: at,
+          updatedBy: currentActorName,
+        };
+        nextAll[k] = nextRc;
+        const entry = buildActivityEntry(
+          'root_cause_updated',
+          `Tag Masalah massal "${nextRc.category}" [${nextRc.internalStatus}]${
+            nextRc.actionPlan ? ` — ${nextRc.actionPlan}` : ''
+          }`,
+          idx,
+          at
+        );
+        logs.push({ ticketNo: k, type: 'root_cause_updated', detail: entry.detail, entry });
+        syncItems.push(
+          buildTicketSyncPayload(k, {
+            rootCause: nextRc,
+            history: [entry, ...(history[k] || [])].slice(0, 50),
+          })
+        );
+      });
+
+      setRootCauses(nextAll);
+      writeJSON(STORAGE_KEYS.ROOT_CAUSES, nextAll);
+      appendHistoryBatch(logs);
+      pushTicketsToCloud(syncItems);
+      notify(
+        `Tag masalah "${payload.category}" diterapkan ke ${rowsToUpdate.length} tiket`,
+        'success'
+      );
+    },
+    [
+      rootCauses,
+      currentActorName,
+      history,
+      buildActivityEntry,
+      appendHistoryBatch,
+      buildTicketSyncPayload,
+      pushTicketsToCloud,
+      notify,
+    ]
+  );
+
+  const handleBulkSetFollowUpDue = useCallback(
+    (rowsToUpdate: TicketRow[], dueAt: string) => {
+      if (!rowsToUpdate.length) return;
+      const cleanDue = dueAt.trim();
+      const at = formatActivityTime();
+      const nextDue = { ...followUpDue };
+      const logs: Array<{
+        ticketNo: string;
+        type: TicketActivityType;
+        detail: string;
+        entry: TicketActivityEntry;
+      }> = [];
+      const syncItems: TicketSyncInput[] = [];
+
+      rowsToUpdate.forEach((row, idx) => {
+        const k = row['Ticket No'];
+        if (cleanDue) nextDue[k] = cleanDue;
+        else delete nextDue[k];
+        const entry = buildActivityEntry(
+          'note_updated',
+          cleanDue
+            ? `Jadwal follow-up massal diatur: ${cleanDue.replace('T', ' ')} WIB`
+            : 'Jadwal follow-up massal dihapus',
+          idx,
+          at
+        );
+        logs.push({ ticketNo: k, type: 'note_updated', detail: entry.detail, entry });
+        syncItems.push(
+          buildTicketSyncPayload(k, {
+            followUpDue: cleanDue,
+            history: [entry, ...(history[k] || [])].slice(0, 50),
+          })
+        );
+      });
+
+      setFollowUpDue(nextDue);
+      writeJSON(STORAGE_KEYS.FU_SCHEDULE, nextDue);
+      appendHistoryBatch(logs);
+      pushTicketsToCloud(syncItems);
+      notify(
+        cleanDue
+          ? `Jadwal follow-up diterapkan ke ${rowsToUpdate.length} tiket`
+          : `Jadwal follow-up dihapus dari ${rowsToUpdate.length} tiket`,
+        cleanDue ? 'success' : 'info'
+      );
+    },
+    [
+      followUpDue,
+      history,
+      buildActivityEntry,
+      appendHistoryBatch,
+      buildTicketSyncPayload,
+      pushTicketsToCloud,
+      notify,
+    ]
+  );
+
+  const handleRescheduleFromAgenda = useCallback(
+    (row: TicketRow, nextDueIso: string, detail?: string) => {
+      const k = row['Ticket No'];
+      const cleanDue = nextDueIso.trim();
+      const nextDue = { ...followUpDue };
+      if (cleanDue) nextDue[k] = cleanDue;
+      else delete nextDue[k];
+      setFollowUpDue(nextDue);
+      writeJSON(STORAGE_KEYS.FU_SCHEDULE, nextDue);
+
+      const entry = buildActivityEntry(
+        'note_updated',
+        detail
+          ? `${detail}${cleanDue ? ` (${cleanDue.replace('T', ' ')} WIB)` : ''}`
+          : cleanDue
+            ? `Jadwal follow-up digeser ke ${cleanDue.replace('T', ' ')} WIB`
+            : 'Jadwal follow-up dihapus'
+      );
+      const nextHist = [entry, ...(history[k] || [])].slice(0, 50);
+      appendHistoryBatch([{ ticketNo: k, type: 'note_updated', detail: entry.detail, entry }]);
+      pushTicketsToCloud([
+        buildTicketSyncPayload(k, {
+          followUpDue: cleanDue,
+          history: nextHist,
+        }),
+      ]);
+      notify(
+        cleanDue
+          ? `Jadwal ${k} digeser ke ${cleanDue.replace('T', ' ')} WIB`
+          : `Jadwal follow-up ${k} dihapus`,
+        cleanDue ? 'success' : 'info'
+      );
+    },
+    [
+      followUpDue,
+      history,
+      buildActivityEntry,
+      appendHistoryBatch,
+      buildTicketSyncPayload,
+      pushTicketsToCloud,
+      notify,
+    ]
+  );
 
   const handleChangeLocalActorName = useCallback(
     (name: string) => {
@@ -3573,17 +3800,20 @@ export default function App() {
   const handleSaveSlaConfig = useCallback(
     (patch: {
       slaHoursThreshold: number;
+      slaRating1Hours: number;
       fuDaysThreshold: number;
       slaWorkingHoursOnly: boolean;
       slaHolidays: string[];
     }) => {
       const cleanHol = sanitizeSlaHolidays(patch.slaHolidays);
       setSlaHoursThreshold(patch.slaHoursThreshold);
+      setSlaRating1Hours(patch.slaRating1Hours);
       setFuDaysThreshold(patch.fuDaysThreshold);
       setSlaWorkingHoursOnly(patch.slaWorkingHoursOnly);
       setSlaHolidays(cleanHol);
       try {
         localStorage.setItem(STORAGE_KEYS.SLA_HOURS, String(patch.slaHoursThreshold));
+        localStorage.setItem(STORAGE_KEYS.SLA_R1_HOURS, String(patch.slaRating1Hours));
         localStorage.setItem(STORAGE_KEYS.FU_DAYS, String(patch.fuDaysThreshold));
         localStorage.setItem(STORAGE_KEYS.SLA_WORK_HOURS, patch.slaWorkingHoursOnly ? '1' : '0');
       } catch {
@@ -3593,13 +3823,14 @@ export default function App() {
       if (cloudUser && activeWorkspaceId && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
         syncWorkspaceSettings(activeWorkspaceId, cloudUser, {
           slaHoursThreshold: patch.slaHoursThreshold,
+          slaRating1Hours: patch.slaRating1Hours,
           fuDaysThreshold: patch.fuDaysThreshold,
           slaWorkingHoursOnly: patch.slaWorkingHoursOnly,
           slaHolidays: cleanHol,
         }).catch((err) => markCloudQuotaHit(err));
       }
       notify(
-        `Aturan SLA disimpan (${patch.slaHoursThreshold} jam · ${cleanHol.length} hari libur)`,
+        `Aturan SLA disimpan (R1 ${patch.slaRating1Hours}j · R2 ${patch.slaHoursThreshold}j · ${cleanHol.length} hari libur)`,
         'success'
       );
     },
@@ -5690,6 +5921,7 @@ export default function App() {
                 selectedRatings={ticketRatings}
                 selectedStatuses={ticketStatuses}
                 selectedAgents={ticketAgents}
+                selectedPic={ticketPic}
                 dateFrom={ticketDateFrom}
                 dateTo={ticketDateTo}
                 sortKey={ticketSortKey}
@@ -5717,6 +5949,7 @@ export default function App() {
                 maxCaseLen={maxCaseLen}
                 fuDaysThreshold={fuDaysThreshold}
                 slaHoursThreshold={slaHoursThreshold}
+                slaRating1Hours={slaRating1Hours}
                 slaWorkingHoursOnly={slaWorkingHoursOnly}
                 slaHolidays={slaHolidays}
                 pageSize={pageSize}
@@ -5724,6 +5957,7 @@ export default function App() {
                 onChangeRatings={setTicketRatings}
                 onChangeStatuses={setTicketStatuses}
                 onChangeAgents={setTicketAgents}
+                onChangePicFilter={setTicketPic}
                 onChangeDateFrom={setTicketDateFrom}
                 onChangeDateTo={setTicketDateTo}
                 onClearAllFilters={handleClearTicketFilters}
@@ -5759,6 +5993,19 @@ export default function App() {
                     }).catch((err) => markCloudQuotaHit(err));
                   }
                 }}
+                onChangeSlaRating1Hours={(v) => {
+                  setSlaRating1Hours(v);
+                  try {
+                    localStorage.setItem(STORAGE_KEYS.SLA_R1_HOURS, String(v));
+                  } catch {
+                    // ignore
+                  }
+                  if (cloudUser && activeWorkspaceId && !cloudQuotaPaused && !isCloudWriteQuotaPausedToday()) {
+                    syncWorkspaceSettings(activeWorkspaceId, cloudUser, {
+                      slaRating1Hours: v,
+                    }).catch((err) => markCloudQuotaHit(err));
+                  }
+                }}
                 onChangeSlaWorkingHoursOnly={handleChangeSlaWorkingHoursOnly}
                 onChangePageSize={(v) => {
                   setPageSize(v);
@@ -5774,8 +6021,11 @@ export default function App() {
                 onCommitNoteHistory={handleCommitNoteHistory}
                 onChangeFollowUpDue={handleChangeFollowUpDue}
                 onFocusAgentTasks={handleFocusAgentTasks}
+                onFocusPicTasks={handleFocusPicTasks}
                 onBulkChangeStatus={handleBulkStatusChange}
                 onBulkAddNote={handleBulkAddNote}
+                onBulkSetRootCause={handleBulkSetRootCause}
+                onBulkSetFollowUpDue={handleBulkSetFollowUpDue}
                 onAssignTickets={handleAssignTickets}
                 onOpenEscalation={setEscalationRow}
                 onToggleOptOut={handleToggleOptOut}
@@ -5859,6 +6109,7 @@ export default function App() {
                 onOpenAutoDistribute={() => setAutoDistributeOpen(true)}
                 onOpenDistributorHealth={() => setDistributorHealthOpen(true)}
                 onOpenSlaHolidays={() => setSlaHolidaysOpen(true)}
+                onOpenFollowUpAgenda={() => setFollowUpAgendaOpen(true)}
                 onDismissDueBanner={() => setDueBannerDismissed(true)}
               />
             )}
@@ -5877,6 +6128,7 @@ export default function App() {
                 optOuts={optOuts}
                 rootCauses={rootCauses}
                 slaHoursThreshold={slaHoursThreshold}
+                slaRating1Hours={slaRating1Hours}
                 slaWorkingHoursOnly={slaWorkingHoursOnly}
                 slaHolidays={slaHolidays}
                 target={target}
@@ -6098,6 +6350,12 @@ export default function App() {
                   clientContacts
                 )
         }
+        onFormatSnippet={(r, tpl) =>
+          fillTemplate(tpl, r, names, truncateCase, maxCaseLen, {
+            formUrl,
+            clientContacts,
+          })
+        }
         onSendWA={(txt, ph) => {
           if (previewIdx === null || !previewRow) return;
           if (!handleSetPhone(previewRow, ph)) return;
@@ -6122,6 +6380,7 @@ export default function App() {
         names={names}
         clientContacts={clientContacts}
         slaHoursThreshold={slaHoursThreshold}
+        slaRating1Hours={slaRating1Hours}
         slaWorkingHoursOnly={slaWorkingHoursOnly}
         slaHolidays={slaHolidays}
         onClose={() => setHistoryRow(null)}
@@ -6189,6 +6448,7 @@ export default function App() {
         }
         isLoadingSheet={isLoadingSheet}
         onRefreshResponses={() => loadFromSheet(respUrl, { manual: true })}
+        onNotify={notify}
         onClose={() => setFormEmbedRow(null)}
       />
 
@@ -6202,6 +6462,7 @@ export default function App() {
         resp={resp}
         respMap={respMap}
         slaHoursThreshold={slaHoursThreshold}
+        slaRating1Hours={slaRating1Hours}
         slaWorkingHoursOnly={slaWorkingHoursOnly}
         slaHolidays={slaHolidays}
         onFilterClient={(code) => {
@@ -6215,23 +6476,43 @@ export default function App() {
 
       <DailyDigestModal
         open={dailyDigestOpen}
-        buildDigest={() =>
-          buildDailyDigestText({
-            rows,
-            sourceName,
-            statuses,
-            sent,
-            resp,
-            respMap,
-            target,
-            fuDaysThreshold,
-            slaHoursThreshold,
-            slaWorkingHoursOnly,
-            slaHolidays,
-            followUpDue,
-            escalations,
-            optOuts,
-          })
+        buildDigest={(mode) =>
+          mode === 'weekly'
+            ? buildWeeklyDigestText({
+                rows,
+                sourceName,
+                statuses,
+                sent,
+                resp,
+                respMap,
+                target,
+                fuDaysThreshold,
+                slaHoursThreshold,
+                slaRating1Hours,
+                slaWorkingHoursOnly,
+                slaHolidays,
+                followUpDue,
+                escalations,
+                optOuts,
+                rootCauses,
+              })
+            : buildDailyDigestText({
+                rows,
+                sourceName,
+                statuses,
+                sent,
+                resp,
+                respMap,
+                target,
+                fuDaysThreshold,
+                slaHoursThreshold,
+                slaRating1Hours,
+                slaWorkingHoursOnly,
+                slaHolidays,
+                followUpDue,
+                escalations,
+                optOuts,
+              })
         }
         onNotify={notify}
         onClose={() => setDailyDigestOpen(false)}
@@ -6376,6 +6657,7 @@ export default function App() {
         currentActorName={currentActorName}
         teamMemberNames={teamMemberNames}
         slaHoursThreshold={slaHoursThreshold}
+        slaRating1Hours={slaRating1Hours}
         slaWorkingHoursOnly={slaWorkingHoursOnly}
         slaHolidays={slaHolidays}
         onConfirmDistribute={handleAutoDistributePic}
@@ -6392,6 +6674,7 @@ export default function App() {
         resp={resp}
         respMap={respMap}
         slaHoursThreshold={slaHoursThreshold}
+        slaRating1Hours={slaRating1Hours}
         slaWorkingHoursOnly={slaWorkingHoursOnly}
         slaHolidays={slaHolidays}
         onFilterClient={(code) => {
@@ -6407,11 +6690,54 @@ export default function App() {
       <SlaHolidaysModal
         open={slaHolidaysOpen}
         slaHoursThreshold={slaHoursThreshold}
+        slaRating1Hours={slaRating1Hours}
         fuDaysThreshold={fuDaysThreshold}
         slaWorkingHoursOnly={slaWorkingHoursOnly}
         slaHolidays={slaHolidays}
         onSave={handleSaveSlaConfig}
         onClose={() => setSlaHolidaysOpen(false)}
+      />
+
+      <FollowUpAgendaModal
+        open={followUpAgendaOpen}
+        rows={rows}
+        statuses={statuses}
+        sent={sent}
+        followUpDue={followUpDue}
+        optOuts={optOuts}
+        names={names}
+        phones={phones}
+        clientContacts={clientContacts}
+        assignees={assignees}
+        currentActorName={currentActorName}
+        onCallRow={(r) => {
+          const idx = rows.findIndex((x) => x['Ticket No'] === r['Ticket No']);
+          if (idx >= 0) handleCallDistributor(idx);
+        }}
+        onSendReminderWaRow={(r) => {
+          const idx = rows.findIndex((x) => x['Ticket No'] === r['Ticket No']);
+          if (idx >= 0) {
+            openWA(
+              idx,
+              buildReminderMessage(
+                r,
+                tplReminder,
+                names,
+                truncateCase,
+                maxCaseLen,
+                sent,
+                statuses,
+                formUrl,
+                clientContacts
+              ),
+              undefined,
+              'reminder'
+            );
+          }
+        }}
+        onReschedule={handleRescheduleFromAgenda}
+        onMarkDone={(r) => handleStatusChange(r, 'Selesai')}
+        onClose={() => setFollowUpAgendaOpen(false)}
       />
 
       <RootCauseModal

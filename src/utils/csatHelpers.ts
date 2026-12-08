@@ -20,10 +20,13 @@ import type {
   DateRange,
   DistributorHealthRow,
   EmailTemplateSettings,
+  FollowUpAgendaBucket,
+  FollowUpAgendaItem,
   FollowUpDueAlerts,
   FollowUpDueItem,
   FormResponse,
   PeriodSnapshot,
+  PicWorkloadRow,
   RespColMap,
   RootCauseParetoRow,
   SortKey,
@@ -217,6 +220,7 @@ export interface TicketSlaInfo {
   elapsedHours: number | null;
   elapsedLabel: string;
   workingHoursOnly: boolean;
+  thresholdUsed: number;
 }
 
 const DAY_MS = 86_400_000;
@@ -302,11 +306,16 @@ export function getTicketSlaInfo(
   sent: Record<string, string>,
   slaHoursThreshold = 24,
   workingHoursOnly = true,
-  holidays?: string[] | Set<string>
+  holidays?: string[] | Set<string>,
+  slaRating1Hours?: number
 ): TicketSlaInfo {
   const n = ratingOf(r);
   const isLowRating = n !== null && n <= 2;
   const isPending = statusOf(r, statuses, sent) === 'Belum';
+  const baseThreshold = Math.max(1, slaHoursThreshold || 24);
+  const r1Threshold =
+    slaRating1Hours != null && slaRating1Hours >= 1 ? Math.max(1, slaRating1Hours) : baseThreshold;
+  const thresholdUsed = n === 1 ? r1Threshold : baseThreshold;
   const refDate = parseTicketDate(r['Latest Activity Date']) || parseTicketDate(r['Date']);
   if (!refDate) {
     return {
@@ -316,6 +325,7 @@ export function getTicketSlaInfo(
       elapsedHours: null,
       elapsedLabel: '',
       workingHoursOnly,
+      thresholdUsed,
     };
   }
   const startWibMs = Date.UTC(
@@ -331,14 +341,21 @@ export function getTicketSlaInfo(
     ? calcWorkingHoursMsWib(startWibMs, endWibMs, holidaySet)
     : Math.max(0, endWibMs - startWibMs);
   const elapsedHours = diffMs > 0 ? Math.floor(diffMs / HOUR_MS) : 0;
-  const threshold = Math.max(1, slaHoursThreshold || 24);
-  const breached = isLowRating && isPending && elapsedHours >= threshold;
+  const breached = isLowRating && isPending && elapsedHours >= thresholdUsed;
   const elapsedLabel = workingHoursOnly
     ? `${elapsedHours} jam kerja`
     : elapsedHours >= 48
       ? `${Math.floor(elapsedHours / 24)} hari`
       : `${elapsedHours} jam`;
-  return { isLowRating, isPending, breached, elapsedHours, elapsedLabel, workingHoursOnly };
+  return {
+    isLowRating,
+    isPending,
+    breached,
+    elapsedHours,
+    elapsedLabel,
+    workingHoursOnly,
+    thresholdUsed,
+  };
 }
 
 export interface FollowUpDueStatus {
@@ -600,8 +617,10 @@ export function filterAndSortTickets(params: {
   rootCauses?: Record<string, TicketRootCause>;
   fuDaysThreshold: number;
   slaHoursThreshold?: number;
+  slaRating1Hours?: number;
   slaWorkingHoursOnly?: boolean;
   slaHolidays?: string[];
+  selectedPic?: string;
 }): Array<{ r: TicketRow; i: number }> {
   const {
     rows,
@@ -627,8 +646,10 @@ export function filterAndSortTickets(params: {
     rootCauses = {},
     fuDaysThreshold,
     slaHoursThreshold = 24,
+    slaRating1Hours,
     slaWorkingHoursOnly = true,
     slaHolidays = [],
+    selectedPic = '',
   } = params;
   const q = search.trim().toLowerCase();
   const fromD = fromIso(dateFrom);
@@ -671,6 +692,14 @@ export function filterAndSortTickets(params: {
         const ag = String(r['Resolver'] || '').trim() || '(kosong)';
         if (!selectedAgents.includes(ag)) return false;
       }
+      if (selectedPic) {
+        const assignedPic = String(assignees[k] || '').trim();
+        if (selectedPic === '__unassigned') {
+          if (assignedPic) return false;
+        } else if (assignedPic !== selectedPic) {
+          return false;
+        }
+      }
       if (hasValidRange && (fromD || endBound)) {
         const td = parseTicketDate(r['Date']);
         if (!td) return false;
@@ -691,7 +720,8 @@ export function filterAndSortTickets(params: {
                 sent,
                 slaHoursThreshold,
                 slaWorkingHoursOnly,
-                holidaySet || undefined
+                holidaySet || undefined,
+                slaRating1Hours
               ).breached
             );
           }
@@ -763,7 +793,8 @@ export function describeActiveTicketFilters(
   selectedStatuses: string[],
   selectedAgents: string[] = [],
   dateFrom = '',
-  dateTo = ''
+  dateTo = '',
+  selectedPic = ''
 ): string[] {
   const labels: string[] = [];
   const q = search.trim();
@@ -792,6 +823,9 @@ export function describeActiveTicketFilters(
         ? `Agent: ${selectedAgents.length} dipilih`
         : `Agent: ${selectedAgents.join(', ')}`
     );
+  }
+  if (selectedPic) {
+    labels.push(`PIC: ${selectedPic === '__unassigned' ? 'Belum Diklaim' : selectedPic}`);
   }
   if (dateFrom || dateTo) {
     labels.push(`Tanggal: ${dateFrom || 'awal'} s/d ${dateTo || 'akhir'}`);
@@ -1321,6 +1355,7 @@ export interface BuildSnapshotParams {
   resp: FormResponse[];
   respMap: RespColMap;
   slaHoursThreshold: number;
+  slaRating1Hours?: number;
   slaWorkingHoursOnly: boolean;
   slaHolidays?: string[];
 }
@@ -1336,6 +1371,7 @@ export function buildPeriodSnapshot(params: BuildSnapshotParams): PeriodSnapshot
     resp,
     respMap,
     slaHoursThreshold,
+    slaRating1Hours,
     slaWorkingHoursOnly,
     slaHolidays = [],
   } = params;
@@ -1361,7 +1397,8 @@ export function buildPeriodSnapshot(params: BuildSnapshotParams): PeriodSnapshot
         sent,
         slaHoursThreshold,
         slaWorkingHoursOnly,
-        holidaySet || undefined
+        holidaySet || undefined,
+        slaRating1Hours
       ).breached
     ) {
       slaBreachCount += 1;
@@ -1417,8 +1454,11 @@ export interface DailyDigestParams {
   target: number;
   fuDaysThreshold: number;
   slaHoursThreshold: number;
+  slaRating1Hours?: number;
   slaWorkingHoursOnly?: boolean;
   slaHolidays?: string[];
+  rootCauses?: Record<string, TicketRootCause>;
+  assignees?: Record<string, string>;
 }
 
 export function buildDailyDigestText(params: DailyDigestParams): string {
@@ -1435,6 +1475,7 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
     target,
     fuDaysThreshold,
     slaHoursThreshold,
+    slaRating1Hours,
     slaWorkingHoursOnly = true,
     slaHolidays = [],
   } = params;
@@ -1497,7 +1538,8 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
       sent,
       slaHoursThreshold,
       slaWorkingHoursOnly,
-      holidaySet || undefined
+      holidaySet || undefined,
+      slaRating1Hours
     );
     if (!isOptOut && sla.breached) slaBreachCount += 1;
 
@@ -1543,6 +1585,12 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
     return b.elapsedHours - a.elapsedHours;
   });
 
+  const r1Val = slaRating1Hours ?? slaHoursThreshold;
+  const slaLabel =
+    r1Val !== slaHoursThreshold
+      ? `R1 >${r1Val}j · R2 >${slaHoursThreshold}j${slaWorkingHoursOnly ? ' kerja' : ''}`
+      : `>${slaHoursThreshold} jam${slaWorkingHoursOnly ? ' kerja' : ''}`;
+
   const lines: string[] = [
     '*REKAP EVALUASI CSAT HARIAN L1 DMS*',
     `Tanggal: ${dateLabel} · ${timeLabel}`,
@@ -1558,7 +1606,7 @@ export function buildDailyDigestText(params: DailyDigestParams): string {
     `• Penyelesaian (Dibalas + Selesai): ${doneCount}/${rows.length} (${donePct}%)`,
     `• Perlu Follow-up (>${fuDaysThreshold} hr): ${needFuCount} tiket`,
     ...(dueTodayCount > 0 ? [`• Jadwal Follow-up Jatuh Tempo: ${dueTodayCount} tiket`] : []),
-    `• Lewat SLA (>${slaHoursThreshold} jam${slaWorkingHoursOnly ? ' kerja' : ''}): ${slaBreachCount} tiket`,
+    `• Lewat SLA (${slaLabel}): ${slaBreachCount} tiket`,
     ...(activeEscalationCount > 0 ? [`• Dieskalasi L2/Supervisor (Aktif): ${activeEscalationCount} kasus`] : []),
     ...(optOutCount > 0 ? [`• Opt-Out / Jangan Hubungi: ${optOutCount} tiket`] : []),
     `• Sudah Isi Google Form: ${resp.length ? `${formFilledCount} tiket` : 'Belum dimuat'}`,
@@ -1613,6 +1661,7 @@ export function getBackupKeys(): string[] {
     STORAGE_KEYS.RESP_URL,
     STORAGE_KEYS.TARGET,
     STORAGE_KEYS.SLA_HOURS,
+    STORAGE_KEYS.SLA_R1_HOURS,
     STORAGE_KEYS.SLA_WORK_HOURS,
     STORAGE_KEYS.SLA_HOLIDAYS,
     STORAGE_KEYS.FU_SCHEDULE,
@@ -1698,6 +1747,7 @@ export function applyBackup(text: string): void {
       }
       if (typeof w.target === 'number') items[STORAGE_KEYS.TARGET] = String(w.target);
       if (typeof w.slaHours === 'number') items[STORAGE_KEYS.SLA_HOURS] = String(w.slaHours);
+      if (typeof w.slaRating1Hours === 'number') items[STORAGE_KEYS.SLA_R1_HOURS] = String(w.slaRating1Hours);
       if (typeof w.slaWorkingHoursOnly === 'boolean') {
         items[STORAGE_KEYS.SLA_WORK_HOURS] = w.slaWorkingHoursOnly ? '1' : '0';
       }
@@ -1733,6 +1783,7 @@ export function applyBackup(text: string): void {
     STORAGE_KEYS.RESP_URL,
     STORAGE_KEYS.TARGET,
     STORAGE_KEYS.SLA_HOURS,
+    STORAGE_KEYS.SLA_R1_HOURS,
     STORAGE_KEYS.SLA_WORK_HOURS,
     STORAGE_KEYS.PIC_NAME,
   ] as string[];
@@ -2022,6 +2073,7 @@ export interface AutoDistributeOptions {
   onlyUnassigned?: boolean;
   prioritizeLowAndSla?: boolean;
   slaHoursThreshold?: number;
+  slaRating1Hours?: number;
   slaWorkingHoursOnly?: boolean;
   slaHolidays?: string[];
 }
@@ -2044,6 +2096,7 @@ export function autoDistributePicPlan(opts: AutoDistributeOptions): AutoDistribu
     onlyUnassigned = true,
     prioritizeLowAndSla = true,
     slaHoursThreshold = 24,
+    slaRating1Hours,
     slaWorkingHoursOnly = true,
     slaHolidays = [],
   } = opts;
@@ -2085,7 +2138,8 @@ export function autoDistributePicPlan(opts: AutoDistributeOptions): AutoDistribu
         sent,
         slaHoursThreshold,
         slaWorkingHoursOnly,
-        holidaySet || undefined
+        holidaySet || undefined,
+        slaRating1Hours
       ).breached;
       const slaB = getTicketSlaInfo(
         b,
@@ -2093,7 +2147,8 @@ export function autoDistributePicPlan(opts: AutoDistributeOptions): AutoDistribu
         sent,
         slaHoursThreshold,
         slaWorkingHoursOnly,
-        holidaySet || undefined
+        holidaySet || undefined,
+        slaRating1Hours
       ).breached;
       if (slaA !== slaB) return slaA ? -1 : 1;
       const ra = ratingOf(a) ?? 99;
@@ -2150,6 +2205,7 @@ export function computeDistributorHealth(params: {
   resp: FormResponse[];
   respMap: RespColMap;
   slaHoursThreshold: number;
+  slaRating1Hours?: number;
   slaWorkingHoursOnly: boolean;
   slaHolidays?: string[];
 }): DistributorHealthRow[] {
@@ -2162,6 +2218,7 @@ export function computeDistributorHealth(params: {
     resp,
     respMap,
     slaHoursThreshold,
+    slaRating1Hours,
     slaWorkingHoursOnly,
     slaHolidays = [],
   } = params;
@@ -2228,7 +2285,8 @@ export function computeDistributorHealth(params: {
           sent,
           slaHoursThreshold,
           slaWorkingHoursOnly,
-          holidaySet || undefined
+          holidaySet || undefined,
+          slaRating1Hours
         ).breached
       ) {
         slaBreachCount += 1;
@@ -2572,4 +2630,420 @@ export function computeRootCausePareto(
   return { list, totalTagged, untaggedLowCount };
 }
 
+/* ===== v3.1 Agenda Follow-up, Leaderboard PIC, Weekly WA Digest ===== */
+
+export function shiftFollowUpIso(
+  currentIso: string | undefined,
+  opts: { addHours?: number; tomorrowHour?: number }
+): string {
+  const pad = (v: number) => String(v).padStart(2, '0');
+  if (opts.tomorrowHour !== undefined) {
+    return getDefaultFollowUpSlotIso(1, opts.tomorrowHour, 0);
+  }
+  const addMs = (opts.addHours ?? 1) * HOUR_MS;
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(String(currentIso || '').trim());
+  const nowWibMs = Date.now() + WIB_OFFSET_MS;
+  let baseWibMs = nowWibMs;
+  if (m) {
+    const parsed = Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 9), +(m[5] || 0));
+    baseWibMs = Math.max(parsed, nowWibMs);
+  }
+  const next = new Date(baseWibMs + addMs);
+  return `${next.getUTCFullYear()}-${pad(next.getUTCMonth() + 1)}-${pad(next.getUTCDate())}T${pad(next.getUTCHours())}:${pad(next.getUTCMinutes())}`;
+}
+
+export function getFollowUpAgendaItems(params: {
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  followUpDue: Record<string, string>;
+  optOuts?: Record<string, TicketOptOut>;
+  names?: Record<string, string>;
+  phones?: Record<string, string>;
+  clientContacts?: Record<string, ClientContactOverride>;
+  assignees?: Record<string, string>;
+}): {
+  overdue: FollowUpAgendaItem[];
+  today: FollowUpAgendaItem[];
+  tomorrow: FollowUpAgendaItem[];
+  upcoming: FollowUpAgendaItem[];
+  all: FollowUpAgendaItem[];
+} {
+  const {
+    rows,
+    statuses,
+    sent,
+    followUpDue,
+    optOuts = {},
+    names = {},
+    phones = {},
+    clientContacts = {},
+    assignees = {},
+  } = params;
+
+  const pad = (v: number) => String(v).padStart(2, '0');
+  const nowWib = new Date(Date.now() + WIB_OFFSET_MS);
+  const todayIsoWib = `${nowWib.getUTCFullYear()}-${pad(nowWib.getUTCMonth() + 1)}-${pad(nowWib.getUTCDate())}`;
+  const tomWib = new Date(Date.now() + WIB_OFFSET_MS + DAY_MS);
+  const tomorrowIsoWib = `${tomWib.getUTCFullYear()}-${pad(tomWib.getUTCMonth() + 1)}-${pad(tomWib.getUTCDate())}`;
+
+  const overdue: FollowUpAgendaItem[] = [];
+  const today: FollowUpAgendaItem[] = [];
+  const tomorrow: FollowUpAgendaItem[] = [];
+  const upcoming: FollowUpAgendaItem[] = [];
+
+  rows.forEach((r) => {
+    const k = r['Ticket No'];
+    if (optOuts[k]) return;
+    const st = statusOf(r, statuses, sent);
+    if (st === 'Selesai') return;
+    const raw = String(followUpDue[k] || '').trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(raw);
+    if (!m) return;
+
+    const dueDateIso = `${m[1]}-${m[2]}-${m[3]}`;
+    const dueTime = m[4] && m[5] ? `${m[4]}:${m[5]}` : '';
+    const dueStatus = parseFollowUpDueStatus(raw);
+    if (!dueStatus) return;
+
+    let bucket: FollowUpAgendaBucket = 'upcoming';
+    if (dueStatus.isOverdue) {
+      bucket = 'overdue';
+    } else if (dueDateIso === todayIsoWib) {
+      bucket = 'today';
+    } else if (dueDateIso === tomorrowIsoWib) {
+      bucket = 'tomorrow';
+    }
+
+    const dueLabel =
+      bucket === 'tomorrow'
+        ? `Besok${dueTime ? ` ${dueTime}` : ''}`
+        : dueStatus.label;
+
+    const item: FollowUpAgendaItem = {
+      ticketNo: k,
+      clientCode: String(r['Client Code'] || ''),
+      clientName: String(r['Client Name'] || ''),
+      reqName: nameOf(r, names, clientContacts),
+      phone: phoneOf(r, phones, clientContacts),
+      assignee: String(assignees[k] || '').trim(),
+      status: st,
+      rating: ratingOf(r),
+      dueStr: raw,
+      dueDateIso,
+      dueTime,
+      dueLabel,
+      bucket,
+      row: r,
+    };
+
+    if (bucket === 'overdue') overdue.push(item);
+    else if (bucket === 'today') today.push(item);
+    else if (bucket === 'tomorrow') tomorrow.push(item);
+    else upcoming.push(item);
+  });
+
+  const byDueAsc = (a: FollowUpAgendaItem, b: FollowUpAgendaItem) =>
+    a.dueStr.localeCompare(b.dueStr);
+  overdue.sort(byDueAsc);
+  today.sort(byDueAsc);
+  tomorrow.sort(byDueAsc);
+  upcoming.sort(byDueAsc);
+
+  return {
+    overdue,
+    today,
+    tomorrow,
+    upcoming,
+    all: [...overdue, ...today, ...tomorrow, ...upcoming],
+  };
+}
+
+export function computePicWorkload(params: {
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  assignees: Record<string, string>;
+  followUpDue?: Record<string, string>;
+  escalations?: Record<string, TicketEscalation>;
+  optOuts?: Record<string, TicketOptOut>;
+  slaHoursThreshold: number;
+  slaRating1Hours?: number;
+  slaWorkingHoursOnly: boolean;
+  slaHolidays?: string[];
+}): {
+  pics: PicWorkloadRow[];
+  unassignedTotal: number;
+  unassignedPending: number;
+  unassignedSlaBreach: number;
+} {
+  const {
+    rows,
+    statuses,
+    sent,
+    assignees,
+    followUpDue = {},
+    escalations = {},
+    optOuts = {},
+    slaHoursThreshold,
+    slaRating1Hours,
+    slaWorkingHoursOnly,
+    slaHolidays = [],
+  } = params;
+  const holidaySet = toHolidaySet(slaHolidays);
+  const map = new Map<string, PicWorkloadRow>();
+
+  let unassignedTotal = 0;
+  let unassignedPending = 0;
+  let unassignedSlaBreach = 0;
+
+  rows.forEach((r) => {
+    const k = r['Ticket No'];
+    const pic = String(assignees[k] || '').trim();
+    const st = statusOf(r, statuses, sent);
+    const isPending = st === 'Belum' || st === 'Dikirim';
+    const isDone = st === 'Dibalas' || st === 'Selesai';
+    const isOpt = Boolean(optOuts[k]);
+    const n = ratingOf(r);
+    const slaBreached =
+      !isOpt &&
+      getTicketSlaInfo(
+        r,
+        statuses,
+        sent,
+        slaHoursThreshold,
+        slaWorkingHoursOnly,
+        holidaySet || undefined,
+        slaRating1Hours
+      ).breached;
+
+    if (!pic) {
+      unassignedTotal += 1;
+      if (isPending && !isOpt) unassignedPending += 1;
+      if (slaBreached) unassignedSlaBreach += 1;
+      return;
+    }
+
+    let entry = map.get(pic);
+    if (!entry) {
+      entry = {
+        pic,
+        total: 0,
+        pendingCount: 0,
+        doneCount: 0,
+        completionPct: 0,
+        lowRatingCount: 0,
+        slaBreachCount: 0,
+        overdueFollowUpCount: 0,
+        activeEscalationCount: 0,
+      };
+      map.set(pic, entry);
+    }
+
+    entry.total += 1;
+    if (isPending) entry.pendingCount += 1;
+    if (isDone) entry.doneCount += 1;
+    if (n !== null && n <= 2) entry.lowRatingCount += 1;
+    if (slaBreached) entry.slaBreachCount += 1;
+    if (!isOpt && st !== 'Selesai' && parseFollowUpDueStatus(followUpDue[k])?.isOverdue) {
+      entry.overdueFollowUpCount += 1;
+    }
+    if (escalations[k] && !escalations[k].resolved) {
+      entry.activeEscalationCount += 1;
+    }
+  });
+
+  const pics = [...map.values()].map((item) => ({
+    ...item,
+    completionPct: item.total > 0 ? Math.round((item.doneCount / item.total) * 100) : 0,
+  }));
+
+  pics.sort(
+    (a, b) =>
+      b.doneCount - a.doneCount ||
+      b.completionPct - a.completionPct ||
+      a.slaBreachCount - b.slaBreachCount ||
+      b.total - a.total
+  );
+
+  return {
+    pics,
+    unassignedTotal,
+    unassignedPending,
+    unassignedSlaBreach,
+  };
+}
+
+export function buildWeeklyDigestText(params: DailyDigestParams): string {
+  const {
+    rows,
+    sourceName,
+    statuses,
+    sent,
+    followUpDue = {},
+    escalations = {},
+    optOuts = {},
+    rootCauses = {},
+    resp,
+    respMap,
+    target,
+    slaHoursThreshold,
+    slaRating1Hours,
+    slaWorkingHoursOnly = true,
+    slaHolidays = [],
+  } = params;
+  const holidaySet = toHolidaySet(slaHolidays);
+
+  const dated = rows
+    .map((r) => ({ r, d: parseTicketDate(r['Date']) }))
+    .filter((x): x is { r: TicketRow; d: Date } => Boolean(x.d));
+
+  const maxDate =
+    dated.length > 0
+      ? new Date(Math.max(...dated.map((x) => x.d.getTime())))
+      : new Date();
+  const weekEnd = new Date(
+    maxDate.getFullYear(),
+    maxDate.getMonth(),
+    maxDate.getDate(),
+    23,
+    59,
+    59
+  );
+  const weekStart = new Date(
+    maxDate.getFullYear(),
+    maxDate.getMonth(),
+    maxDate.getDate() - 6,
+    0,
+    0,
+    0
+  );
+  const prevEnd = new Date(weekStart.getTime() - 1);
+  const prevStart = new Date(
+    weekStart.getFullYear(),
+    weekStart.getMonth(),
+    weekStart.getDate() - 7,
+    0,
+    0,
+    0
+  );
+
+  const weekRows = dated.length > 0
+    ? dated.filter((x) => x.d >= weekStart && x.d <= weekEnd).map((x) => x.r)
+    : rows;
+  const prevRows = dated.length > 0
+    ? dated.filter((x) => x.d >= prevStart && x.d <= prevEnd).map((x) => x.r)
+    : [];
+
+  const curStats = stats(weekRows);
+  const prevStats = stats(prevRows);
+
+  const formatDelta = (cur: number | null, prev: number | null, digits = 2, suffix = ''): string => {
+    if (cur == null || prev == null) return '';
+    const diff = cur - prev;
+    if (Math.abs(diff) < 0.001) return ' (stabil vs 7 hr lalu)';
+    return ` (${diff > 0 ? '+' : ''}${diff.toFixed(digits)}${suffix} vs 7 hr lalu)`;
+  };
+
+  let curDone = 0;
+  let curSlaBreach = 0;
+  let curEscalated = 0;
+  let curOverdueFu = 0;
+  let curFormFilled = 0;
+  const topicMap = new Map<string, number>();
+  const agentPendingMap = new Map<string, number>();
+  const rcMap = new Map<string, number>();
+
+  weekRows.forEach((r) => {
+    const k = r['Ticket No'];
+    const st = statusOf(r, statuses, sent);
+    const isOpt = Boolean(optOuts[k]);
+    if (st === 'Dibalas' || st === 'Selesai') curDone += 1;
+    if (
+      !isOpt &&
+      getTicketSlaInfo(
+        r,
+        statuses,
+        sent,
+        slaHoursThreshold,
+        slaWorkingHoursOnly,
+        holidaySet || undefined,
+        slaRating1Hours
+      ).breached
+    ) {
+      curSlaBreach += 1;
+    }
+    if (escalations[k] && !escalations[k].resolved) curEscalated += 1;
+    if (!isOpt && st !== 'Selesai' && parseFollowUpDueStatus(followUpDue[k])?.isOverdue) {
+      curOverdueFu += 1;
+    }
+    if (resp.length > 0 && findMatches(r, resp, respMap, rows).length > 0) {
+      curFormFilled += 1;
+    }
+    const n = ratingOf(r);
+    if (n !== null && n <= 3) {
+      const answerText = [r['CSAT Answer'], r['Description']].filter(Boolean).join(' ');
+      classifyComplaintTopics(answerText).forEach((topic) => {
+        topicMap.set(topic, (topicMap.get(topic) || 0) + 1);
+      });
+    }
+    if (!isOpt && (st === 'Belum' || st === 'Dikirim')) {
+      const ag = String(r['Resolver'] || '').trim() || '(Tanpa Agent)';
+      agentPendingMap.set(ag, (agentPendingMap.get(ag) || 0) + 1);
+    }
+    if (rootCauses[k]?.category) {
+      rcMap.set(rootCauses[k].category, (rcMap.get(rootCauses[k].category) || 0) + 1);
+    }
+  });
+
+  const curDonePct = weekRows.length > 0 ? Math.round((curDone / weekRows.length) * 100) : 0;
+  const topTopics = [...topicMap.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .filter(([t], _, arr) => t !== 'Lainnya / Umum' || arr.length <= 1)
+    .slice(0, 3);
+  const topAgentsPending = [...agentPendingMap.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3);
+  const topRootCauses = [...rcMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
+
+  const lines: string[] = [
+    '*REKAP EVALUASI CSAT MINGGUAN (7 HARI) L1 DMS*',
+    `Periode: ${fmtDate(weekStart)} – ${fmtDate(weekEnd)}`,
+    `Sumber: ${sourceName || 'Dataset CSAT'}`,
+    '',
+    '*Performa 7 Hari Terakhir*',
+    `• Volume Tiket: ${curStats.tot} tiket (${curStats.c} berating)${prevRows.length ? ` | 7 hr sebelumnya: ${prevStats.tot}` : ''}`,
+    `• Rata-rata CSAT: ${curStats.avg != null ? curStats.avg.toFixed(2) : '–'} / 5.00 (Target ${target.toFixed(1)})${formatDelta(curStats.avg, prevStats.avg, 2)}`,
+    `• Rating Rendah (≤ 2): ${curStats.low != null ? `${curStats.low.toFixed(1)}%` : '–'}${formatDelta(curStats.low, prevStats.low, 1, '%')}`,
+    `• Tingkat Penyelesaian (Dibalas + Selesai): ${curDone}/${weekRows.length} (${curDonePct}%)`,
+    `• Lewat SLA: ${curSlaBreach} tiket | Eskalasi L2 Aktif: ${curEscalated}`,
+    ...(curOverdueFu > 0 ? [`• Jadwal Follow-up Terlewat: ${curOverdueFu} tiket`] : []),
+    `• Respons Form Terisi: ${resp.length ? `${curFormFilled} tiket` : 'Belum dimuat'}`,
+  ];
+
+  if (topTopics.length > 0) {
+    lines.push('', '*Top 3 Topik Keluhan Minggu Ini*');
+    topTopics.forEach(([topic, count], idx) => {
+      lines.push(`${idx + 1}. ${topic} (${count} kasus)`);
+    });
+  }
+
+  if (topRootCauses.length > 0) {
+    lines.push('', '*Pareto Root Cause Terstruktur*');
+    topRootCauses.forEach(([cat, count], idx) => {
+      lines.push(`${idx + 1}. ${cat} (${count} tiket)`);
+    });
+  }
+
+  if (topAgentsPending.length > 0) {
+    lines.push('', '*Antrean Belum Selesai Terbanyak per Agent L1*');
+    topAgentsPending.forEach(([ag, count]) => {
+      lines.push(`• ${ag}: ${count} tiket belum selesai`);
+    });
+  }
+
+  return lines.join('\n');
+}
+
 export { DEFAULT_TEMPLATE };
+

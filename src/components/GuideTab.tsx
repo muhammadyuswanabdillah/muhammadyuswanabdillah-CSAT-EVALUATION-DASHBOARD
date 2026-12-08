@@ -66,16 +66,18 @@ const GUIDE_SECTIONS = [
         rating rendah lebih dulu.
       </>,
       <>
-        <strong>Scorecard &amp; Fokus Tugas per Agent L1</strong>: buka panel{' '}
-        <strong>Scorecard Agent L1</strong> di atas filter untuk melihat ringkasan tiket belum
-        selesai dan lewat SLA tiap agent, lalu klik <strong>Fokus Tugas</strong> agar daftar
-        otomatis tersaring ke antrean pending agent tersebut.
+        <strong>Scorecard Agent L1 &amp; Leaderboard Beban PIC</strong>: buka panel{' '}
+        <strong>Scorecard &amp; Leaderboard PIC</strong> di atas filter untuk melihat ringkasan
+        tiket per Agent L1 atau beralih ke tab <strong>Leaderboard &amp; Beban PIC</strong> guna
+        memantau antrean aktif, tingkat tuntas, lewat SLA, FU terlewat, dan eskalasi tiap PIC, lalu
+        klik <strong>Fokus Antrean PIC</strong> atau <strong>Fokus Tugas</strong>.
       </>,
       <>
         <strong>Aksi Massal</strong>: centang beberapa tiket sekaligus untuk mengubah status secara
-        serentak, menambah/menimpa catatan massal, <strong>Tugaskan PIC</strong> massal, menandai{' '}
-        <strong>Opt-Out</strong> massal, atau memasukkannya ke antrean{' '}
-        <strong>Kirim berurutan</strong>.
+        serentak, menambah/menimpa catatan massal, <strong>Tag Masalah</strong> massal (kategori +
+        status perbaikan + action plan), <strong>Jadwal FU</strong> massal,{' '}
+        <strong>Tugaskan PIC</strong> massal, menandai <strong>Opt-Out</strong> massal, atau
+        memasukkannya ke antrean <strong>Kirim berurutan</strong>.
       </>,
       <>
         <strong>Tombol Call &amp; Catat Hasil Panggilan</strong>: klik <strong>Call</strong> untuk
@@ -86,18 +88,18 @@ const GUIDE_SECTIONS = [
         diperlukan.
       </>,
       <>
-        <strong>Jadwal Follow-up &amp; Notifikasi Live Jatuh Tempo</strong>: pada kolom{' '}
-        <strong>Status &amp; Catatan</strong> atau modal hasil panggilan, atur tanggal &amp; jam
-        follow-up (<em>Besok 09:00</em>, <em>+2 Hari</em>, atau waktu kustom). Tiket yang jatuh
-        tempo atau terlewat dipantau live setiap 30 detik WIB, memunculkan lencana angka di menu{' '}
-        <strong>Tiket &amp; Kirim WA</strong> serta banner filter cepat{' '}
-        <strong>Jatuh Tempo Hari Ini</strong>.
+        <strong>Agenda Jadwal Follow-up &amp; Geser Jadwal Cepat</strong>: atur tanggal &amp; jam
+        follow-up per tiket atau massal, lalu klik tombol <strong>Agenda FU</strong> di toolbar
+        maupun banner pengingat untuk meninjau janji aktif yang dikelompokkan dalam{' '}
+        <em>Terlewat</em>, <em>Hari Ini</em>, <em>Besok</em>, dan <em>Mendatang</em>, lengkap
+        dengan aksi cepat <strong>Call</strong>, <strong>Reminder WA</strong>,{' '}
+        <strong>+1 Jam</strong>, <strong>Besok 09:00</strong>, dan <strong>Selesai</strong>.
       </>,
       <>
-        <strong>Isi Form Langsung (Pre-fill Otomatis)</strong>: klik tombol{' '}
-        <strong>Isi Form</strong> pada baris tiket untuk membuka Google Form evaluasi langsung di
-        dalam dashboard dengan <em>Kode Distributor</em> dan <em>Nama Distributor</em> terisi
-        otomatis—ideal saat memandu distributor via telepon.
+        <strong>Isi Form Langsung (Pre-fill Otomatis) &amp; QR Code Form</strong>: klik{' '}
+        <strong>Isi Form</strong> pada baris tiket untuk membuka Google Form terisi otomatis, atau
+        klik tombol <strong>QR Code Form</strong> di modal tersebut untuk menampilkan &amp;
+        mengunduh PNG QR Code siap pindai HP distributor.
       </>,
       <>
         <strong>Penanda Kasus Berulang (Repeat Case)</strong>: bila satu distributor memiliki
@@ -116,14 +118,16 @@ const GUIDE_SECTIONS = [
         <em>via Email</em>.
       </>,
       <>
-        <strong>Lihat/Edit &amp; Kirim berurutan</strong>: pratinjau dan ubah teks pesan atau nomor
-        satu tiket sebelum dikirim, atau jalankan antrean kirim satu per satu sesuai filter aktif.
+        <strong>Lihat/Edit, Kirim Berurutan &amp; Balasan Cepat WA</strong>: pratinjau dan ubah
+        teks pesan atau nomor sebelum dikirim, serta gunakan bar <strong>Balasan Cepat WA</strong>{' '}
+        (mode <em>Sisipkan</em> atau <em>Ganti Isi</em>) di modal pratinjau untuk memasukkan
+        snippet respons cepat dengan variabel tiket terisi otomatis.
       </>,
       <>
-        <strong>Rekap Harian WA Leader</strong>: klik tombol <strong>Rekap Harian WA</strong> di
-        toolbar tabel untuk menyusun ringkasan skor CSAT, progres tindak lanjut, jadwal jatuh
-        tempo, tiket lewat SLA, topik keluhan teratas, dan daftar prioritas siap salin atau kirim
-        langsung ke grup WhatsApp.
+        <strong>Rekap WA Harian &amp; Mingguan Leader</strong>: klik tombol{' '}
+        <strong>Rekap WA</strong> di toolbar tabel dan pilih mode <strong>Harian</strong> atau{' '}
+        <strong>Mingguan (7 Hari)</strong> untuk menyusun ringkasan CSAT, perbandingan pekanan,
+        Pareto root cause, lewat SLA, dan daftar prioritas siap kirim ke grup WhatsApp.
       </>,
       <>
         <strong>Eskalasi Kasus Kritis ke L2 / Supervisor</strong>: klik tombol{' '}
@@ -137,7 +141,7 @@ const GUIDE_SECTIONS = [
         <strong>Opt-Out</strong> di baris tiket atau via aksi massal jika distributor menolak
         dihubungi. Tiket Opt-Out otomatis menonaktifkan tombol Call/WA/Email serta dikecualikan dari
         antrean Kirim berurutan, hitungan perlu follow-up, pelanggaran SLA, dan daftar urgent Rekap
-        Harian.
+        WA.
       </>,
       <>
         <strong>Watchlist Distributor Berisiko (Watchlist DT)</strong>: klik tombol{' '}
@@ -147,17 +151,16 @@ const GUIDE_SECTIONS = [
       </>,
       <>
         <strong>Tag Kategori Masalah &amp; Action Plan</strong>: gunakan tombol{' '}
-        <strong>Tag Masalah</strong> pada baris tiket untuk memilih kategori akar masalah baku,
-        menulis rencana perbaikan (<em>Action Plan</em>), dan melacak status internal (
-        <em>Terbuka</em>, <em>Dalam Perbaikan</em>, <em>Selesai</em>).
+        <strong>Tag Masalah</strong> pada baris tiket (atau serentak lewat Aksi Massal) untuk
+        memilih kategori akar masalah baku, menulis rencana perbaikan (<em>Action Plan</em>), dan
+        melacak status internal (<em>Terbuka</em>, <em>Dalam Perbaikan</em>, <em>Selesai</em>).
       </>,
       <>
-        <strong>Riwayat Aktivitas, SLA Jam Kerja L1 &amp; Kalender Libur Nasional</strong>: buka ikon
-        riwayat pada setiap baris tiket untuk melihat log panggilan, WA/Email, PIC, eskalasi, tag
-        masalah, opt-out, dan evaluasi <strong>SLA prioritas</strong> rating ≤ 2. Gunakan{' '}
-        <strong>Jam kerja L1 (Sen–Sab 08–20 WIB)</strong> serta tombol <strong>Libur SLA</strong>{' '}
-        untuk mengecualikan tanggal merah/cuti bersama Indonesia agar tidak dihitung sebagai
-        keterlambatan SLA.
+        <strong>Riwayat Aktivitas, SLA Berjenjang R1/R2 &amp; Kalender Libur Nasional</strong>: atur
+        batas SLA lebih ketat untuk <strong>Rating 1★ (SLA R1)</strong> dan{' '}
+        <strong>Rating 2★ (SLA R2)</strong> di toolbar atau tombol <strong>Libur SLA</strong>.
+        Aktifkan <strong>Jam kerja L1 (Sen–Sab 08–20 WIB)</strong> serta tandai hari libur
+        nasional Indonesia agar dikecualikan dari keterlambatan SLA.
       </>,
       <>
         <strong>Urutkan, Halaman, Audit Log &amp; Mode Presentasi</strong>: klik judul kolom untuk

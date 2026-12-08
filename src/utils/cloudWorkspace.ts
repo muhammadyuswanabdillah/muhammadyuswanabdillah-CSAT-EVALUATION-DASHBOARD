@@ -331,6 +331,7 @@ export interface CreateWorkspaceInput {
   target: number;
   fuDaysThreshold: number;
   slaHoursThreshold: number;
+  slaRating1Hours?: number;
   slaWorkingHoursOnly?: boolean;
   slaHolidays?: string[];
   clientContacts?: Record<string, ClientContactOverride>;
@@ -399,6 +400,9 @@ export async function createTeamWorkspace(input: CreateWorkspaceInput): Promise<
     target: Math.min(5, Math.max(1, input.target || 4)),
     fuDaysThreshold: Math.min(30, Math.max(1, input.fuDaysThreshold || 2)),
     slaHoursThreshold: Math.min(168, Math.max(1, input.slaHoursThreshold || 24)),
+    ...(input.slaRating1Hours !== undefined
+      ? { slaRating1Hours: Math.min(168, Math.max(1, input.slaRating1Hours)) }
+      : {}),
     slaWorkingHoursOnly: input.slaWorkingHoursOnly !== false,
     slaHolidays: sanitizeSlaHolidays(input.slaHolidays),
     clientContacts: input.carryLocalData ? sanitizeClientContacts(input.clientContacts) : {},
@@ -615,6 +619,10 @@ function parseWorkspaceDoc(id: string, data: Record<string, unknown>): TeamWorks
     target: Number(data.target || 4),
     fuDaysThreshold: Number(data.fuDaysThreshold || 2),
     slaHoursThreshold: Number(data.slaHoursThreshold || 24),
+    slaRating1Hours:
+      typeof data.slaRating1Hours === 'number'
+        ? Math.min(168, Math.max(1, data.slaRating1Hours))
+        : undefined,
     slaWorkingHoursOnly:
       typeof data.slaWorkingHoursOnly === 'boolean' ? data.slaWorkingHoursOnly : undefined,
     slaHolidays: Array.isArray(data.slaHolidays)
@@ -1024,6 +1032,7 @@ export async function syncWorkspaceSettings(
     target: number;
     fuDaysThreshold: number;
     slaHoursThreshold: number;
+    slaRating1Hours: number;
     slaWorkingHoursOnly: boolean;
     slaHolidays: string[];
     clientContacts: Record<string, ClientContactOverride>;
@@ -1064,6 +1073,9 @@ export async function syncWorkspaceSettings(
   }
   if (patch.slaHoursThreshold !== undefined) {
     payload.slaHoursThreshold = Math.min(168, Math.max(1, patch.slaHoursThreshold));
+  }
+  if (patch.slaRating1Hours !== undefined) {
+    payload.slaRating1Hours = Math.min(168, Math.max(1, patch.slaRating1Hours));
   }
   if (patch.slaWorkingHoursOnly !== undefined) {
     payload.slaWorkingHoursOnly = Boolean(patch.slaWorkingHoursOnly);

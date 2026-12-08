@@ -103,7 +103,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'name', 'ownerId', 'ownerName', 'joinCode', 'sourceName',
           'rowCount', 'chunkCount', 'datasetVersion',
-          'target', 'fuDaysThreshold', 'slaHoursThreshold', 'slaWorkingHoursOnly', 'slaHolidays',
+          'target', 'fuDaysThreshold', 'slaHoursThreshold', 'slaRating1Hours', 'slaWorkingHoursOnly', 'slaHolidays',
           'clientContacts', 'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
           'tplEmailSubject', 'tplEmailBody', 'formUrl', 'respUrl',
           'createdAt', 'updatedAt', 'updatedByUid', 'updatedByName'
@@ -121,6 +121,7 @@ service cloud.firestore {
         && (data.target is int || data.target is float) && data.target >= 1 && data.target <= 5
         && (data.fuDaysThreshold is int || data.fuDaysThreshold is float) && data.fuDaysThreshold >= 1 && data.fuDaysThreshold <= 30
         && (data.slaHoursThreshold is int || data.slaHoursThreshold is float) && data.slaHoursThreshold >= 1 && data.slaHoursThreshold <= 168
+        && (!('slaRating1Hours' in data) || ((data.slaRating1Hours is int || data.slaRating1Hours is float) && data.slaRating1Hours >= 1 && data.slaRating1Hours <= 168))
         && (!('slaWorkingHoursOnly' in data) || data.slaWorkingHoursOnly is bool)
         && (!('slaHolidays' in data) || (data.slaHolidays is list && data.slaHolidays.size() <= 100 && (data.slaHolidays.size() == 0 || (data.slaHolidays[0] is string && data.slaHolidays[0].size() == 10))))
         && (!('clientContacts' in data) || (data.clientContacts is map && data.clientContacts.size() <= 500))
@@ -297,7 +298,7 @@ service cloud.firestore {
           (isWorkspaceLeader(workspaceId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'joinCode', 'sourceName', 'rowCount', 'chunkCount', 'datasetVersion',
-              'target', 'fuDaysThreshold', 'slaHoursThreshold', 'slaWorkingHoursOnly', 'slaHolidays',
+              'target', 'fuDaysThreshold', 'slaHoursThreshold', 'slaRating1Hours', 'slaWorkingHoursOnly', 'slaHolidays',
               'clientContacts', 'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
               'tplEmailSubject', 'tplEmailBody', 'formUrl', 'respUrl',
               'updatedAt', 'updatedByUid', 'updatedByName'
@@ -305,7 +306,7 @@ service cloud.firestore {
           // Action 2: PIC member can upload new dataset or update templates/thresholds/holidays/contacts/sheet URL without changing workspace name or joinCode
           incoming().diff(existing()).affectedKeys().hasOnly([
             'sourceName', 'rowCount', 'chunkCount', 'datasetVersion',
-            'target', 'fuDaysThreshold', 'slaHoursThreshold', 'slaWorkingHoursOnly', 'slaHolidays',
+            'target', 'fuDaysThreshold', 'slaHoursThreshold', 'slaRating1Hours', 'slaWorkingHoursOnly', 'slaHolidays',
             'clientContacts', 'template', 'tplLow', 'tplMid', 'tplFollowup', 'tplReminder',
             'tplEmailSubject', 'tplEmailBody', 'formUrl', 'respUrl',
             'updatedAt', 'updatedByUid', 'updatedByName'
