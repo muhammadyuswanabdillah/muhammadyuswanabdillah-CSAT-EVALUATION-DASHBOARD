@@ -14,6 +14,8 @@ import {
   BookmarkCheck,
   ChevronDown,
   Trash2,
+  Wand2,
+  CopyCheck,
 } from 'lucide-react';
 import type { ClientContactOverride, TicketRow } from '../types/csat';
 import {
@@ -217,6 +219,7 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [showMasterPanel, setShowMasterPanel] = useState(false);
+  const [showDuplicatePanel, setShowDuplicatePanel] = useState(false);
   const [importSaveToMaster, setImportSaveToMaster] = useState(true);
   const [importNotice, setImportNotice] = useState<{
     tone: 'success' | 'warning';
@@ -257,6 +260,72 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
   );
 
   const modifiedCount = Object.keys(phones).length + Object.keys(names).length;
+
+  const nonStandardPhoneUpdates = useMemo(() => {
+    const out: Array<{ row: TicketRow; phone: string }> = [];
+    rows.forEach((r) => {
+      const k = r['Ticket No'];
+      const codeKey = normalizeClientCodeKey(r['Client Code']);
+      const rawVal = String(
+        phones[k] ||
+          (codeKey ? clientContacts[codeKey]?.phone : '') ||
+          r['Client Employee Phone Number'] ||
+          ''
+      ).trim();
+      if (!rawVal) return;
+      const normalized = normPhone(rawVal);
+      if (normalized && rawVal !== normalized && validPhone(normalized)) {
+        out.push({ row: r, phone: normalized });
+      }
+    });
+    return out;
+  }, [rows, phones, clientContacts]);
+
+  const duplicatePhoneGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        phone: string;
+        ticketCount: number;
+        clients: Map<string, { code: string; name: string }>;
+      }
+    >();
+    rows.forEach((r) => {
+      const resolvedPhone = phoneOf(r, phones, clientContacts);
+      if (!validPhone(resolvedPhone)) return;
+      const code = normalizeClientCodeKey(r['Client Code']);
+      const clientName = String(r['Client Name'] || '').trim() || 'Tanpa Nama DT';
+      const clientKey = code || clientName.toUpperCase();
+      let entry = map.get(resolvedPhone);
+      if (!entry) {
+        entry = { phone: resolvedPhone, ticketCount: 0, clients: new Map() };
+        map.set(resolvedPhone, entry);
+      }
+      entry.ticketCount += 1;
+      if (!entry.clients.has(clientKey)) {
+        entry.clients.set(clientKey, { code: code || '–', name: clientName });
+      }
+    });
+    return [...map.values()]
+      .filter((g) => g.clients.size >= 2)
+      .map((g) => ({
+        phone: g.phone,
+        ticketCount: g.ticketCount,
+        clientList: [...g.clients.values()].sort((a, b) => a.code.localeCompare(b.code)),
+      }))
+      .sort((a, b) => b.clientList.length - a.clientList.length || b.ticketCount - a.ticketCount);
+  }, [rows, phones, clientContacts]);
+
+  const handleNormalizeAllPhones = () => {
+    if (!nonStandardPhoneUpdates.length) return;
+    const res = onBatchSaveContacts(nonStandardPhoneUpdates, importSaveToMaster);
+    setImportNotice({
+      tone: 'success',
+      text: `Perapian format selesai: ${res.updated} tiket dinormalisasi ke format standar 628…${
+        importSaveToMaster ? ' (dan tersimpan ke Master DT)' : ''
+      }.`,
+    });
+  };
 
   const handleExportContacts = (onlyProblematic: boolean) => {
     const targetRows = onlyProblematic ? invalidRows : filtered;
@@ -471,6 +540,16 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
             </button>
             <button
               type="button"
+              onClick={handleNormalizeAllPhones}
+              disabled={nonStandardPhoneUpdates.length === 0}
+              title="Ubah semua nomor valid berformat 08… / spasi / tanda strip menjadi format standar 628… dalam 1 klik"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
+            >
+              <Wand2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+              Rapikan Format ({nonStandardPhoneUpdates.length})
+            </button>
+            <button
+              type="button"
               onClick={onResetAll}
               disabled={modifiedCount === 0}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
@@ -490,23 +569,111 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
               className="h-3.5 w-3.5 rounded border-[var(--border)]"
             />
             <span>
-              Saat import koreksi massal, simpan juga ke{' '}
+              Saat import / rapikan massal, simpan juga ke{' '}
               <strong className="text-[var(--text)]">Master Kontak per Kode Distributor</strong>
             </span>
           </label>
-          <button
-            type="button"
-            onClick={() => setShowMasterPanel((o) => !o)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
-          >
-            <BookmarkCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>Master Kontak Distributor ({masterEntries.length})</span>
-            <ChevronDown
-              className={`h-3.5 w-3.5 transition-transform ${showMasterPanel ? 'rotate-180' : ''}`}
-            />
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowDuplicatePanel((o) => !o)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                duplicatePhoneGroups.length > 0
+                  ? 'border-[var(--warning)]/60 bg-[var(--warning-soft)] text-[var(--warning)] hover:border-[var(--warning)]'
+                  : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)] hover:border-[var(--accent)]'
+              }`}
+            >
+              <CopyCheck className="h-3.5 w-3.5" />
+              <span>Cek Duplikat Lintas DT ({duplicatePhoneGroups.length})</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${showDuplicatePanel ? 'rotate-180' : ''}`}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowMasterPanel((o) => !o)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+            >
+              <BookmarkCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>Master Kontak Distributor ({masterEntries.length})</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${showMasterPanel ? 'rotate-180' : ''}`}
+              />
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Collapsible Duplicate Phone Detector across Distinct Distributors */}
+      {showDuplicatePanel && (
+        <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-3">
+            <div>
+              <h3 className="text-xs font-bold text-[var(--text)]">
+                Detektor Nomor WA Sama di Lebih dari Satu Distributor ({duplicatePhoneGroups.length})
+              </h3>
+              <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                Membantu menemukan nomor PIC yang terpakai lintas beberapa Kode Distributor agar pengiriman WA tetap akurat. Klik tombol filter untuk memeriksa tiket terkait.
+              </p>
+            </div>
+          </div>
+          {duplicatePhoneGroups.length === 0 ? (
+            <div className="px-4 py-6 text-center text-xs text-[var(--muted)]">
+              Tidak ada nomor WhatsApp valid yang terdeteksi ganda antar distributor berbeda.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[620px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                    <th className="px-4 py-2">Nomor WA</th>
+                    <th className="px-4 py-2">Dipakai oleh Distributor</th>
+                    <th className="px-4 py-2 text-right">Tiket</th>
+                    <th className="px-4 py-2 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {duplicatePhoneGroups.map((g) => (
+                    <tr
+                      key={g.phone}
+                      className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-subtle)]"
+                    >
+                      <td className="px-4 py-2.5 font-mono-num font-bold text-[var(--warning)] whitespace-nowrap">
+                        {g.phone}
+                      </td>
+                      <td className="px-4 py-2.5 text-[var(--text)]">
+                        <div className="flex flex-wrap gap-1.5">
+                          {g.clientList.map((cl) => (
+                            <span
+                              key={`${g.phone}-${cl.code}-${cl.name}`}
+                              className="rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px]"
+                            >
+                              <strong className="font-mono-num">{cl.code}</strong> · {cl.name}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono-num font-semibold text-[var(--text)]">
+                        {g.ticketCount}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setQuery(g.phone)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                        >
+                          <Filter className="h-3 w-3" />
+                          Filter Nomor Ini
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Collapsible Master Kontak per Client Code */}
       {showMasterPanel && (

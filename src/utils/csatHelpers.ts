@@ -13,6 +13,7 @@ import {
   normalizeRespSheetUrl,
 } from '../data/defaults';
 import type {
+  AgentTrendRow,
   ChannelConversionRow,
   ChannelFunnelStats,
   ClientContactOverride,
@@ -37,6 +38,8 @@ import type {
   TemplateRatings,
   TicketActivityEntry,
   TicketEscalation,
+  TicketHeatmapCell,
+  TicketHeatmapData,
   TicketOptOut,
   TicketRootCause,
   TicketRow,
@@ -1671,6 +1674,8 @@ export function getBackupKeys(): string[] {
     STORAGE_KEYS.FU_SCHEDULE,
     STORAGE_KEYS.SNAPSHOTS,
     STORAGE_KEYS.QUICK_SNIPPETS,
+    STORAGE_KEYS.SAVED_FILTER_VIEWS,
+    STORAGE_KEYS.RESP_POLL_INTERVAL,
     STORAGE_KEYS.HISTORY,
   ];
 }
@@ -3420,6 +3425,214 @@ export function buildScorecardWorkbookSheets(params: {
   }
 
   return { agentSheet, picSheet };
+}
+
+const HEATMAP_DAY_LABELS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+const HEATMAP_SLOT_LABELS = [
+  '08–10',
+  '10–12',
+  '12–14',
+  '14–16',
+  '16–18',
+  '18–20',
+  'Luar Jam',
+];
+
+export function computeTicketTimeHeatmap(rows: TicketRow[]): TicketHeatmapData {
+  const sums: number[][] = HEATMAP_DAY_LABELS.map(() => HEATMAP_SLOT_LABELS.map(() => 0));
+  const totals: number[][] = HEATMAP_DAY_LABELS.map(() => HEATMAP_SLOT_LABELS.map(() => 0));
+  const ratedCounts: number[][] = HEATMAP_DAY_LABELS.map(() => HEATMAP_SLOT_LABELS.map(() => 0));
+  const lowCounts: number[][] = HEATMAP_DAY_LABELS.map(() => HEATMAP_SLOT_LABELS.map(() => 0));
+
+  let datedCount = 0;
+
+  rows.forEach((r) => {
+    const d = parseTicketDate(r['Date']);
+    if (!d) return;
+    datedCount += 1;
+    // JS getDay(): 0=Sun..6=Sat -> map to 0=Mon..6=Sun
+    const jsDay = d.getDay();
+    const dayIdx = jsDay === 0 ? 6 : jsDay - 1;
+    const hr = d.getHours();
+    let slotIdx = 6; // Luar Jam (<08 or >=20)
+    if (hr >= 8 && hr < 10) slotIdx = 0;
+    else if (hr >= 10 && hr < 12) slotIdx = 1;
+    else if (hr >= 12 && hr < 14) slotIdx = 2;
+    else if (hr >= 14 && hr < 16) slotIdx = 3;
+    else if (hr >= 16 && hr < 18) slotIdx = 4;
+    else if (hr >= 18 && hr < 20) slotIdx = 5;
+
+    totals[dayIdx][slotIdx] += 1;
+    const rating = ratingOf(r);
+    if (rating !== null) {
+      ratedCounts[dayIdx][slotIdx] += 1;
+      sums[dayIdx][slotIdx] += rating;
+      if (rating <= 2) {
+        lowCounts[dayIdx][slotIdx] += 1;
+      }
+    }
+  });
+
+  let maxCount = 0;
+  let peakCell: TicketHeatmapCell | null = null;
+  let riskiestCell: TicketHeatmapCell | null = null;
+
+  const matrix: TicketHeatmapCell[][] = HEATMAP_DAY_LABELS.map((dayLabel, dayIndex) =>
+    HEATMAP_SLOT_LABELS.map((slotLabel, slotIndex) => {
+      const total = totals[dayIndex][slotIndex];
+      const ratedCount = ratedCounts[dayIndex][slotIndex];
+      const lowCount = lowCounts[dayIndex][slotIndex];
+      const avgRating =
+        ratedCount > 0 ? Number((sums[dayIndex][slotIndex] / ratedCount).toFixed(2)) : null;
+
+      const cell: TicketHeatmapCell = {
+        dayIndex,
+        dayLabel,
+        slotIndex,
+        slotLabel,
+        total,
+        ratedCount,
+        lowCount,
+        avgRating,
+      };
+
+      if (total > maxCount) maxCount = total;
+      if (total > 0 && (!peakCell || total > peakCell.total || (total === peakCell.total && lowCount > peakCell.lowCount))) {
+        peakCell = cell;
+      }
+      if (
+        lowCount > 0 &&
+        (!riskiestCell ||
+          lowCount > riskiestCell.lowCount ||
+          (lowCount === riskiestCell.lowCount && total > riskiestCell.total))
+      ) {
+        riskiestCell = cell;
+      }
+
+      return cell;
+    })
+  );
+
+  return {
+    dayLabels: HEATMAP_DAY_LABELS,
+    slotLabels: HEATMAP_SLOT_LABELS,
+    matrix,
+    maxCount,
+    datedCount,
+    peakCell,
+    riskiestCell,
+  };
+}
+
+export function computeAgentCsatTrends(params: {
+  rows: TicketRow[];
+  period: DateRange | null;
+}): { rows: AgentTrendRow[]; baselineLabel: string; currentLabel: string } {
+  const { rows, period } = params;
+  let baselineRows: TicketRow[] = [];
+  let currentRows: TicketRow[] = [];
+  let baselineLabel = 'Periode Sebelumnya';
+  let currentLabel = 'Periode Aktif';
+
+  if (period) {
+    currentRows = rows.filter((r) => inRange(r, period.a, period.b));
+    const spanDays = Math.max(1, Math.round((period.b.getTime() - period.a.getTime()) / DAY_MS) + 1);
+    const prevB = new Date(period.a.getTime() - DAY_MS);
+    const prevA = new Date(prevB.getTime() - (spanDays - 1) * DAY_MS);
+    baselineRows = rows.filter((r) => inRange(r, prevA, prevB));
+    baselineLabel = `${fmtDate(prevA)} – ${fmtDate(prevB)}`;
+    currentLabel = `${fmtDate(period.a)} – ${fmtDate(period.b)}`;
+  } else {
+    const dated = rows
+      .map((r) => ({ r, d: parseTicketDate(r['Date']) }))
+      .filter((x): x is { r: TicketRow; d: Date } => Boolean(x.d))
+      .sort((a, b) => a.d.getTime() - b.d.getTime());
+
+    if (dated.length >= 2) {
+      const half = Math.floor(dated.length / 2);
+      const baseSlice = dated.slice(0, half);
+      const curSlice = dated.slice(half);
+      baselineRows = baseSlice.map((x) => x.r);
+      currentRows = curSlice.map((x) => x.r);
+      baselineLabel = `Paruh Awal (${fmtDate(baseSlice[0].d)} – ${fmtDate(baseSlice[baseSlice.length - 1].d)})`;
+      currentLabel = `Paruh Akhir (${fmtDate(curSlice[0].d)} – ${fmtDate(curSlice[curSlice.length - 1].d)})`;
+    } else {
+      currentRows = rows;
+      currentLabel = 'Seluruh Data';
+    }
+  }
+
+  interface Acc {
+    count: number;
+    rated: number;
+    sum: number;
+    low: number;
+  }
+  const collect = (list: TicketRow[]) => {
+    const map = new Map<string, Acc>();
+    list.forEach((r) => {
+      const agent = String(r['Resolver'] || '').trim() || '(Tanpa Agent)';
+      let rec = map.get(agent);
+      if (!rec) {
+        rec = { count: 0, rated: 0, sum: 0, low: 0 };
+        map.set(agent, rec);
+      }
+      rec.count += 1;
+      const n = ratingOf(r);
+      if (n !== null) {
+        rec.rated += 1;
+        rec.sum += n;
+        if (n <= 2) rec.low += 1;
+      }
+    });
+    return map;
+  };
+
+  const baseMap = collect(baselineRows);
+  const curMap = collect(currentRows);
+  const allAgents = new Set([...baseMap.keys(), ...curMap.keys()]);
+
+  const out: AgentTrendRow[] = [];
+  allAgents.forEach((agent) => {
+    const b = baseMap.get(agent);
+    const c = curMap.get(agent);
+    const baselineAvg = b && b.rated > 0 ? Number((b.sum / b.rated).toFixed(2)) : null;
+    const currentAvg = c && c.rated > 0 ? Number((c.sum / c.rated).toFixed(2)) : null;
+    const delta =
+      currentAvg !== null && baselineAvg !== null
+        ? Number((currentAvg - baselineAvg).toFixed(2))
+        : null;
+    let direction: AgentTrendRow['direction'] = 'new';
+    if (delta !== null) {
+      if (delta >= 0.05) direction = 'up';
+      else if (delta <= -0.05) direction = 'down';
+      else direction = 'flat';
+    }
+    out.push({
+      agent,
+      currentCount: c?.count || 0,
+      currentAvg,
+      currentLowCount: c?.low || 0,
+      baselineCount: b?.count || 0,
+      baselineAvg,
+      baselineLowCount: b?.low || 0,
+      delta,
+      direction,
+    });
+  });
+
+  out.sort((a, b) => {
+    // Sort comparable deltas first (worst declines first), then by ticket volume
+    const aHasDelta = a.delta !== null ? 0 : 1;
+    const bHasDelta = b.delta !== null ? 0 : 1;
+    if (aHasDelta !== bHasDelta) return aHasDelta - bHasDelta;
+    if (a.delta !== null && b.delta !== null && a.delta !== b.delta) {
+      return a.delta - b.delta;
+    }
+    return b.currentCount - a.currentCount || b.baselineCount - a.baselineCount;
+  });
+
+  return { rows: out, baselineLabel, currentLabel };
 }
 
 export { DEFAULT_TEMPLATE };

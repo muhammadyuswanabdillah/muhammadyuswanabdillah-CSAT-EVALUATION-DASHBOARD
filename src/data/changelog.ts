@@ -21,13 +21,78 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    id: '2026-12-08-v33',
+    date: '08 Desember 2026',
+    isoDate: '2026-12-08',
+    version: 'v3.3',
+    summary:
+      'Peluncuran v3.3 menghadirkan Command Palette Cepat (Ctrl+K) & shortcut Ctrl+Enter kirim antrean WA, Saved Filter Views 1-klik, Heatmap Jam Rawan Tiket & Tren Naik/Turun Skor CSAT per Agent L1, pengaturan interval Auto-Sync Google Sheet respons yang hemat tab latar belakang, serta Perapian Format Nomor WA (628…) & Detektor Nomor Duplikat Lintas Distributor.',
+    isLatest: true,
+    items: [
+      {
+        id: 'upd-v33-command-palette',
+        category: 'Fitur Baru',
+        area: 'Navigasi & Produktivitas',
+        title: 'Command Palette Cepat (Ctrl+K) & Shortcut Antrean Ctrl+Enter',
+        description:
+          'Menambahkan navigasi cepat lewat tombol Cari Cepat atau pintasan Ctrl+K / Cmd+K untuk berpindah antar tab, membuka modal/export favorit (Agenda FU, Monitor L2, Watchlist DT, Rekap WA, Export Scorecard/Audit Log), serta mencari tiket langsung berdasarkan nomor tiket, DT, atau agent.',
+        details: [
+          'Di modal Pratinjau / Antrean Kirim Berurutan WA, tekan Ctrl+Enter (atau Cmd+Enter) untuk langsung mengirim WA dan melompat ke antrean berikutnya tanpa menyentuh mouse.',
+        ],
+      },
+      {
+        id: 'upd-v33-saved-filter-views',
+        category: 'Fitur Baru',
+        area: 'Tiket & Kirim WA',
+        title: 'Saved Filter Views (Simpan Kombinasi Filter Kustom 1-Klik)',
+        description:
+          'Menambahkan bar Tampilan Tersimpan tepat di bawah Preset Cepat untuk menyimpan kombinasi pencarian, multi-rating, status, agent, PIC, rentang tanggal, hingga urutan kolom menjadi tombol 1-klik.',
+        details: [
+          'Maksimal 12 view tersimpan otomatis di browser dan ikut tercakup dalam file cadangan JSON aplikasi.',
+        ],
+      },
+      {
+        id: 'upd-v33-heatmap-agent-trend',
+        category: 'Fitur Baru',
+        area: 'Grafik CSAT & Analitik',
+        title: 'Heatmap Jam Rawan Tiket & Tren Naik/Turun CSAT per Agent L1',
+        description:
+          'Menambahkan matriks Heatmap Senin–Minggu per slot 2 jam kerja L1 (08–10 s/d 18–20 & Luar Jam) guna memetakan jam puncak tiket dan slot paling rawan rating ≤ 2★.',
+        details: [
+          'Dilengkapi tabel Tren Naik/Turun Skor CSAT per Agent L1 yang membandingkan rata-rata periode aktif vs periode sebelumnya (atau paruh awal vs paruh akhir) lengkap dengan selisih delta dan status Membaik / Menurun.',
+        ],
+      },
+      {
+        id: 'upd-v33-auto-poll-sheet',
+        category: 'Peningkatan',
+        area: 'Respons Form',
+        title: 'Pengaturan Interval Auto-Sync Google Sheet & Smart Background Pause',
+        description:
+          'Menambahkan pilihan interval Auto-Sync di tab Respons Form (Mati, 2 Menit, 3 Menit, 5 Menit, 10 Menit) beserta jam terakhir sinkronisasi Sheet.',
+        details: [
+          'Sinkronisasi berkala otomatis dijeda saat tab browser berada di latar belakang agar lebih hemat kuota dan baterai.',
+        ],
+      },
+      {
+        id: 'upd-v33-phone-normalize-dup',
+        category: 'Fitur Baru',
+        area: 'Nama & Nomor Penerima',
+        title: 'Perapian Format Nomor Massal (628…) & Detektor Duplikat Lintas DT',
+        description:
+          'Menambahkan tombol Rapikan Format 1-klik untuk menormalisasi seluruh nomor valid berformat 08… / spasi / tanda hubung ke standar internasional 628…, serta panel Cek Duplikat Lintas DT.',
+        details: [
+          'Panel Detektor Duplikat otomatis mendeteksi nomor WA yang dipakai bersama oleh dua atau lebih Kode Distributor berbeda lengkap dengan tombol Filter Nomor Ini untuk audit cepat.',
+        ],
+      },
+    ],
+  },
+  {
     id: '2026-12-07-v32',
     date: '07 Desember 2026',
     isoDate: '2026-12-07',
     version: 'v3.2',
     summary:
       'Peluncuran v3.2 dengan Monitor Eskalasi L2 & Aging Terpusat, Pustaka Balasan Cepat WA Kustom tersinkron Tim Cloud, Saran & Auto-Tag Kategori Masalah 1-klik, Export Scorecard Agent L1 & Leaderboard PIC (.xlsx), serta Notifikasi Desktop Browser untuk jatuh tempo follow-up & respons baru.',
-    isLatest: true,
     items: [
       {
         id: 'upd-v32-escalation-monitor',

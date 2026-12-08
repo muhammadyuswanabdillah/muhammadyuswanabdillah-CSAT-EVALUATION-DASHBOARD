@@ -251,6 +251,8 @@ export const STORAGE_KEYS = {
   AUTO_MARK_RESP: 'csat_auto_mark_responded_v1',
   QUICK_SNIPPETS: 'csat_quick_wa_snippets_v1',
   BROWSER_NOTIF: 'csat_browser_notif_v1',
+  RESP_POLL_INTERVAL: 'csat_resp_poll_sec_v1',
+  SAVED_FILTER_VIEWS: 'csat_saved_filter_views_v1',
   PAGE_SIZE: 'csat_page_size',
 } as const;
 
@@ -291,6 +293,8 @@ export const STORE_LABELS: Record<string, string> = {
   csat_auto_mark_responded_v1: 'Auto-ubah status saat form terisi',
   csat_quick_wa_snippets_v1: 'Pustaka balasan cepat WA kustom',
   csat_browser_notif_v1: 'Notifikasi desktop browser',
+  csat_resp_poll_sec_v1: 'Interval auto-sync Google Sheet respons',
+  csat_saved_filter_views_v1: 'Tampilan filter tersimpan',
   csat_page_size: 'Jumlah per halaman',
 };
 

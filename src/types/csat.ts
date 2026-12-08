@@ -394,3 +394,54 @@ export interface RootCauseSuggestion {
   category: RootCauseCategory;
   reason: string;
 }
+
+export type RespPollIntervalSec = 0 | 120 | 180 | 300 | 600;
+
+export interface SavedFilterView {
+  id: string;
+  name: string;
+  search: string;
+  ratings: string[];
+  statuses: string[];
+  agents: string[];
+  pic: string;
+  dateFrom: string;
+  dateTo: string;
+  sortKey: SortKey;
+  sortDir: 1 | -1;
+  createdAt: string;
+}
+
+export interface TicketHeatmapCell {
+  dayIndex: number;
+  dayLabel: string;
+  slotIndex: number;
+  slotLabel: string;
+  total: number;
+  ratedCount: number;
+  lowCount: number;
+  avgRating: number | null;
+}
+
+export interface TicketHeatmapData {
+  dayLabels: string[];
+  slotLabels: string[];
+  matrix: TicketHeatmapCell[][];
+  maxCount: number;
+  datedCount: number;
+  peakCell: TicketHeatmapCell | null;
+  riskiestCell: TicketHeatmapCell | null;
+}
+
+export interface AgentTrendRow {
+  agent: string;
+  currentCount: number;
+  currentAvg: number | null;
+  currentLowCount: number;
+  baselineCount: number;
+  baselineAvg: number | null;
+  baselineLowCount: number;
+  delta: number | null;
+  direction: 'up' | 'down' | 'flat' | 'new';
+}
+

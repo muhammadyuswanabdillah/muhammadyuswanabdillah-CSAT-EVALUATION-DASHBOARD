@@ -41,6 +41,7 @@ import {
   Activity,
   Sparkles,
   Bell,
+  Bookmark,
 } from 'lucide-react';
 import {
   ROOT_CAUSE_CATEGORIES,
@@ -55,6 +56,7 @@ import type {
   RespColMap,
   RootCauseCategory,
   RootCauseInternalStatus,
+  SavedFilterView,
   SortKey,
   TicketActivityEntry,
   TicketEscalation,
@@ -183,6 +185,10 @@ interface TicketsTabProps {
   onOpenEscalationMonitor: () => void;
   onAutoTagRootCauses: (rowsToTag: TicketRow[]) => void;
   onExportScorecard: () => void;
+  savedViews: SavedFilterView[];
+  onSaveFilterView: (name: string) => void;
+  onDeleteFilterView: (id: string) => void;
+  onApplyFilterView: (view: SavedFilterView) => void;
 }
 
 export const TicketsTab: React.FC<TicketsTabProps> = ({
@@ -279,6 +285,10 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   onOpenEscalationMonitor,
   onAutoTagRootCauses,
   onExportScorecard,
+  savedViews,
+  onSaveFilterView,
+  onDeleteFilterView,
+  onApplyFilterView,
 }) => {
   const [ratingPopOpen, setRatingPopOpen] = useState(false);
   const [statusPopOpen, setStatusPopOpen] = useState(false);
@@ -303,6 +313,8 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   const [bulkAssigneeInput, setBulkAssigneeInput] = useState<string>(() => currentActorName || '');
   const [editingActor, setEditingActor] = useState(false);
   const [actorDraft, setActorDraft] = useState(currentActorName);
+  const [savingViewOpen, setSavingViewOpen] = useState(false);
+  const [viewNameDraft, setViewNameDraft] = useState('');
 
   useEffect(() => {
     setActorDraft(currentActorName);
@@ -1487,6 +1499,122 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
               </button>
             )}
           </div>
+        </div>
+
+        {/* Saved Filter Views Bar */}
+        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-2.5">
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+            <Bookmark className="h-3 w-3 text-[var(--accent)]" />
+            Tampilan Tersimpan:
+          </span>
+          {savedViews.map((view) => {
+            const normArr = (a: string[]) => [...a].sort().join('|');
+            const isMatchedView =
+              view.search === searchInput &&
+              normArr(view.ratings) === normArr(selectedRatings) &&
+              normArr(view.statuses) === normArr(selectedStatuses) &&
+              normArr(view.agents) === normArr(selectedAgents) &&
+              view.pic === selectedPic &&
+              view.dateFrom === dateFrom &&
+              view.dateTo === dateTo &&
+              view.sortKey === sortKey &&
+              view.sortDir === sortDir;
+            return (
+              <div
+                key={view.id}
+                className={`inline-flex items-center rounded-lg border text-xs transition-colors ${
+                  isMatchedView
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)] hover:border-[var(--accent)]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isMatchedView) {
+                      onClearAllFilters();
+                      onChangeSort('', 1);
+                    } else {
+                      onApplyFilterView(view);
+                    }
+                  }}
+                  title={`Terapkan view "${view.name}" (${view.createdAt})`}
+                  className="px-2.5 py-1 font-semibold whitespace-nowrap"
+                >
+                  {view.name}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteFilterView(view.id)}
+                  aria-label={`Hapus tampilan ${view.name}`}
+                  title={`Hapus tampilan "${view.name}"`}
+                  className="border-l border-[var(--border)] px-1.5 py-1 text-[var(--muted)] hover:text-[var(--danger)]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })}
+          {savingViewOpen ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = viewNameDraft.trim();
+                if (!trimmed) return;
+                onSaveFilterView(trimmed);
+                setViewNameDraft('');
+                setSavingViewOpen(false);
+              }}
+              className="inline-flex flex-wrap items-center gap-1.5"
+            >
+              <input
+                type="text"
+                autoFocus
+                value={viewNameDraft}
+                onChange={(e) => setViewNameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSavingViewOpen(false);
+                    setViewNameDraft('');
+                  }
+                }}
+                maxLength={36}
+                placeholder="Nama view (mis. Kritis Pekan Ini)"
+                className="w-48 rounded-lg border border-[var(--accent)] bg-[var(--surface)] px-2.5 py-1 text-xs text-[var(--text)] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!viewNameDraft.trim()}
+                className="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-fg)] disabled:opacity-45 whitespace-nowrap"
+              >
+                Simpan
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSavingViewOpen(false);
+                  setViewNameDraft('');
+                }}
+                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs font-medium text-[var(--muted)] hover:text-[var(--text)]"
+              >
+                Batal
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSavingViewOpen(true)}
+              disabled={!hasAnyFilter && !sortKey}
+              title={
+                !hasAnyFilter && !sortKey
+                  ? 'Aktifkan minimal 1 filter atau urutan kolom untuk menyimpan view'
+                  : 'Simpan kombinasi filter & urutan saat ini jadi tombol 1-klik'
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
+            >
+              <span>+ Simpan Filter Saat Ini</span>
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">

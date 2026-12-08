@@ -33,6 +33,7 @@ import {
   Users,
   History,
   FileSpreadsheet,
+  Search,
 } from 'lucide-react';
 import {
   ACCENT_OPTIONS,
@@ -67,8 +68,10 @@ import type {
   PeriodSnapshot,
   QuickWaSnippet,
   RespColMap,
+  RespPollIntervalSec,
   RootCauseCategory,
   RootCauseInternalStatus,
+  SavedFilterView,
   SortKey,
   TabKey,
   TemplateGroup,
@@ -146,6 +149,8 @@ import { UpdateLogTab } from './components/UpdateLogTab';
 import {
   AutoDistributeModal,
   CallResultModal,
+  CommandPaletteModal,
+  type CommandPaletteActionItem,
   ConfirmDialog,
   DailyDigestModal,
   DistributorHealthModal,
@@ -584,6 +589,85 @@ export default function App() {
     setTicketDateTo('');
   }, []);
 
+  // Saved Filter Views (v3.3)
+  const [savedViews, setSavedViews] = useState<SavedFilterView[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SAVED_FILTER_VIEWS);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as SavedFilterView[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const persistSavedViews = useCallback((next: SavedFilterView[]) => {
+    setSavedViews(next);
+    writeJSON(STORAGE_KEYS.SAVED_FILTER_VIEWS, next);
+  }, []);
+
+  const handleSaveFilterView = useCallback(
+    (name: string) => {
+      const cleanName = name.trim();
+      if (!cleanName) return;
+      const nowLabel = new Date().toLocaleDateString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+      });
+      const entry: SavedFilterView = {
+        id: `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        name: cleanName,
+        search: ticketSearch,
+        ratings: [...ticketRatings],
+        statuses: [...ticketStatuses],
+        agents: [...ticketAgents],
+        pic: ticketPic,
+        dateFrom: ticketDateFrom,
+        dateTo: ticketDateTo,
+        sortKey: ticketSortKey,
+        sortDir: ticketSortDir,
+        createdAt: nowLabel,
+      };
+      const next = [entry, ...savedViews.filter((v) => v.name.toLowerCase() !== cleanName.toLowerCase())].slice(0, 12);
+      persistSavedViews(next);
+      notify(`View filter "${cleanName}" disimpan`, 'success');
+    },
+    [
+      ticketSearch,
+      ticketRatings,
+      ticketStatuses,
+      ticketAgents,
+      ticketPic,
+      ticketDateFrom,
+      ticketDateTo,
+      ticketSortKey,
+      ticketSortDir,
+      savedViews,
+      persistSavedViews,
+    ]
+  );
+
+  const handleDeleteFilterView = useCallback(
+    (id: string) => {
+      const next = savedViews.filter((v) => v.id !== id);
+      persistSavedViews(next);
+    },
+    [savedViews, persistSavedViews]
+  );
+
+  const handleApplyFilterView = useCallback((view: SavedFilterView) => {
+    setTicketSearch(view.search || '');
+    setDebouncedTicketSearch((view.search || '').trim().toLowerCase());
+    setTicketRatings(Array.isArray(view.ratings) ? view.ratings : []);
+    setTicketStatuses(Array.isArray(view.statuses) ? view.statuses : []);
+    setTicketAgents(Array.isArray(view.agents) ? view.agents : []);
+    setTicketPic(view.pic || '');
+    setTicketDateFrom(view.dateFrom || '');
+    setTicketDateTo(view.dateTo || '');
+    setTicketSortKey(view.sortKey || '');
+    setTicketSortDir(view.sortDir === -1 ? -1 : 1);
+  }, []);
+
   // Chart Period state (shared with Presentation Mode & Export Summary)
   const [chartPreset, setChartPreset] = useState<PeriodPreset>('all');
   const [chartFrom, setChartFrom] = useState('');
@@ -634,6 +718,25 @@ export default function App() {
     seenRespKeysRef.current = seenRespKeys;
   }, [seenRespKeys]);
   const [respNotifOpen, setRespNotifOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [lastSheetSyncAt, setLastSheetSyncAt] = useState('');
+  const [respPollSec, setRespPollSec] = useState<RespPollIntervalSec>(() => {
+    try {
+      const n = Number(localStorage.getItem(STORAGE_KEYS.RESP_POLL_INTERVAL));
+      if (n === 0 || n === 120 || n === 180 || n === 300 || n === 600) return n;
+      return 180;
+    } catch {
+      return 180;
+    }
+  });
+  const handleChangeRespPollSec = useCallback((sec: RespPollIntervalSec) => {
+    setRespPollSec(sec);
+    try {
+      localStorage.setItem(STORAGE_KEYS.RESP_POLL_INTERVAL, String(sec));
+    } catch {
+      // ignore
+    }
+  }, []);
   const [autoMarkResponded, setAutoMarkResponded] = useState<boolean>(() => {
     try {
       return localStorage.getItem(STORAGE_KEYS.AUTO_MARK_RESP) !== '0';
@@ -641,6 +744,17 @@ export default function App() {
       return true;
     }
   });
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const unseenRespSet = useMemo(() => {
     const seen = new Set(seenRespKeys);
@@ -2571,7 +2685,12 @@ export default function App() {
       setRespMap(map);
       setResp(parsed);
 
-      let msg = `${parsed.length} respons dimuat dari ${src} (${new Date().toLocaleTimeString('id-ID')}).`;
+      const syncClock = new Date().toLocaleTimeString('id-ID');
+      if (src === 'Google Sheet') {
+        setLastSheetSyncAt(syncClock);
+      }
+
+      let msg = `${parsed.length} respons dimuat dari ${src} (${syncClock}).`;
       if (map.kode < 0) {
         msg += ' Kolom “Kode Distributor” tidak ditemukan, pencocokan ke tiket tidak aktif.';
       }
@@ -2657,13 +2776,15 @@ export default function App() {
 
   useEffect(() => {
     loadFromSheet(respUrl);
+    if (respPollSec <= 0) return;
     const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       loadFromSheet(respUrl, { silent: true });
-    }, 180000);
+    }, respPollSec * 1000);
     return () => window.clearInterval(intervalId);
-    // Run on initial mount and whenever respUrl changes
+    // Run on initial mount and whenever respUrl or polling interval changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [respUrl]);
+  }, [respUrl, respPollSec]);
 
   /* ===== Ticket Mutators & Activity History ===== */
   const formatActivityTime = () => {
@@ -5598,6 +5719,109 @@ export default function App() {
     </button>
   );
 
+  const commandPaletteActions: CommandPaletteActionItem[] = [
+    ...TAB_META.map((t) => ({
+      id: `tab-${t.key}`,
+      group: 'Tab' as const,
+      label: `Buka Tab: ${t.label}`,
+      subtitle: t.subtitle,
+      keywords: `tab menu ${t.label}`,
+      onSelect: () => selectTab(t.key),
+    })),
+    {
+      id: 'act-agenda-fu',
+      group: 'Aksi Cepat',
+      label: 'Buka Agenda Follow-up & Telepon Ulang',
+      subtitle: 'Jadwal terlewat, hari ini, besok, dan mendatang',
+      keywords: 'agenda fu schedule telepon ulang',
+      onSelect: () => setFollowUpAgendaOpen(true),
+    },
+    {
+      id: 'act-monitor-l2',
+      group: 'Aksi Cepat',
+      label: 'Buka Monitor Eskalasi L2 & Aging',
+      subtitle: 'Pantau seluruh tiket yang dieskalasi ke L2 DMS / Supervisor',
+      keywords: 'eskalasi l2 supervisor monitor aging',
+      onSelect: () => setEscalationMonitorOpen(true),
+    },
+    {
+      id: 'act-watchlist-dt',
+      group: 'Aksi Cepat',
+      label: 'Buka Watchlist Kesehatan Distributor',
+      subtitle: 'Distributor dengan keluhan berulang atau skor rendah',
+      keywords: 'watchlist dt kesehatan distributor repeat case',
+      onSelect: () => setDistributorHealthOpen(true),
+    },
+    {
+      id: 'act-bagi-pic',
+      group: 'Aksi Cepat',
+      label: 'Bagi Tugas PIC Otomatis',
+      subtitle: 'Distribusikan tiket belum diklaim ke PIC aktif secara adil',
+      keywords: 'bagi tugas pic assign distribusi',
+      onSelect: () => setAutoDistributeOpen(true),
+    },
+    {
+      id: 'act-rekap-wa',
+      group: 'Aksi Cepat',
+      label: 'Buat Rekap WA Harian / Mingguan Leader',
+      subtitle: 'Format ringkasan siap kirim ke grup WhatsApp',
+      keywords: 'rekap digest wa harian mingguan leader',
+      onSelect: () => setDailyDigestOpen(true),
+    },
+    {
+      id: 'act-sla-holiday',
+      group: 'Aksi Cepat',
+      label: 'Pengaturan Jam Kerja SLA & Hari Libur Nasional',
+      subtitle: 'Kelola tanggal merah agar SLA tetap akurat',
+      keywords: 'sla libur nasional jam kerja',
+      onSelect: () => setSlaHolidaysOpen(true),
+    },
+    {
+      id: 'act-export-excel',
+      group: 'Aksi Cepat',
+      label: 'Export Data Tiket ke Excel (.xlsx)',
+      subtitle: 'Unduh seluruh data tiket & progres tindak lanjut',
+      keywords: 'export excel xlsx download',
+      onSelect: handleExportTickets,
+    },
+    {
+      id: 'act-export-scorecard',
+      group: 'Aksi Cepat',
+      label: 'Export Scorecard Agent L1 & PIC (.xlsx)',
+      subtitle: 'Laporan 2 sheet performa agent dan beban kerja PIC',
+      keywords: 'export scorecard agent pic leaderboard',
+      onSelect: handleExportScorecard,
+    },
+    {
+      id: 'act-export-audit',
+      group: 'Aksi Cepat',
+      label: 'Export Audit Log Aktivitas (.xlsx)',
+      subtitle: 'Jejak riwayat telepon, WA, ubah status, dan eskalasi',
+      keywords: 'export audit log riwayat',
+      onSelect: handleExportAuditLog,
+    },
+    {
+      id: 'act-presentasi',
+      group: 'Aksi Cepat',
+      label: 'Buka Mode Presentasi',
+      subtitle: 'Tampilan layar penuh untuk rapat evaluasi CSAT',
+      keywords: 'presentasi rapat meeting fullscreen',
+      onSelect: () => {
+        setPreviewIdx(null);
+        setQueue(null);
+        setPresentOpen(true);
+      },
+    },
+    {
+      id: 'act-tim-cloud',
+      group: 'Aksi Cepat',
+      label: 'Buka Workspace Tim Cloud Multi-User',
+      subtitle: 'Masuk, gabung workspace, atau cek sinkronisasi tim',
+      keywords: 'cloud tim workspace firestore sinkron',
+      onSelect: openCloudCollabModal,
+    },
+  ];
+
   return (
     <div
       className={`min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col ${
@@ -6012,6 +6236,19 @@ export default function App() {
                   className="hidden h-5 w-px bg-[var(--border)] lg:inline-block"
                 />
 
+                <button
+                  type="button"
+                  onClick={() => setCommandPaletteOpen(true)}
+                  title="Cari tiket, buka tab, atau jalankan perintah cepat (Ctrl+K)"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text)] whitespace-nowrap shrink-0"
+                >
+                  <Search className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span className="hidden xl:inline">Cari Cepat</span>
+                  <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--muted)]">
+                    Ctrl+K
+                  </kbd>
+                </button>
+
                 {renderRespNotifButton()}
                 {renderCloudCollabButton()}
                 {renderQuickSyncButton()}
@@ -6167,6 +6404,19 @@ export default function App() {
                   <Clock className="h-3.5 w-3.5 text-[var(--accent)]" />
                   <span>{clockText}</span>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCommandPaletteOpen(true)}
+                  title="Cari tiket, buka tab, atau jalankan perintah cepat (Ctrl+K)"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text)] whitespace-nowrap shrink-0"
+                >
+                  <Search className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span className="hidden lg:inline">Cari Cepat</span>
+                  <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--muted)]">
+                    Ctrl+K
+                  </kbd>
+                </button>
 
                 {renderRespNotifButton()}
                 {renderCloudCollabButton()}
@@ -6427,6 +6677,10 @@ export default function App() {
                 onOpenEscalationMonitor={() => setEscalationMonitorOpen(true)}
                 onAutoTagRootCauses={handleAutoTagRootCauses}
                 onExportScorecard={handleExportScorecard}
+                savedViews={savedViews}
+                onSaveFilterView={handleSaveFilterView}
+                onDeleteFilterView={handleDeleteFilterView}
+                onApplyFilterView={handleApplyFilterView}
               />
             )}
 
@@ -6484,7 +6738,10 @@ export default function App() {
                 respUrl={respUrl}
                 respStatusMsg={respStatusMsg}
                 isLoadingSheet={isLoadingSheet}
+                respPollSec={respPollSec}
+                lastSheetSyncAt={lastSheetSyncAt}
                 autoMarkResponded={autoMarkResponded}
+                onChangeRespPollSec={handleChangeRespPollSec}
                 onToggleAutoMarkResponded={handleToggleAutoMarkResponded}
                 onChangeRespUrl={(u) => {
                   setRespUrl(u);
@@ -7086,6 +7343,23 @@ export default function App() {
             : undefined
         }
         onClose={() => setRootCauseTarget(null)}
+      />
+
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        rows={rows}
+        statuses={statuses}
+        sent={sent}
+        names={names}
+        clientContacts={clientContacts}
+        actions={commandPaletteActions}
+        onSelectTicket={(ticketNo) => {
+          selectTab('tickets');
+          handleClearTicketFilters();
+          setTicketSearch(ticketNo);
+          setDebouncedTicketSearch(ticketNo.toLowerCase());
+        }}
+        onClose={() => setCommandPaletteOpen(false)}
       />
 
       <ConfirmDialog state={confirmState} onCancel={() => setConfirmState(null)} />

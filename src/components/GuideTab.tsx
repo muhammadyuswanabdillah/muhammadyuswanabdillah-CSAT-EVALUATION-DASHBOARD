@@ -167,6 +167,15 @@ const GUIDE_SECTIONS = [
         hari libur nasional agar dikecualikan dari keterlambatan SLA.
       </>,
       <>
+        <strong>Tampilan Tersimpan (Saved Filter Views), Command Palette &amp; Shortcut</strong>: klik{' '}
+        <strong>+ Simpan Filter Saat Ini</strong> di bawah Preset Cepat untuk menyimpan kombinasi
+        filter &amp; urutan kolom sebagai tombol 1-klik, tekan{' '}
+        <kbd className="rounded border border-[var(--border)] px-1 text-[11px]">Ctrl+K</kbd> untuk
+        mencari tiket atau menjalankan aksi cepat dari halaman mana pun, dan tekan{' '}
+        <kbd className="rounded border border-[var(--border)] px-1 text-[11px]">Ctrl+Enter</kbd> di
+        modal pratinjau WA untuk mengirim &amp; lanjut antrean.
+      </>,
+      <>
         <strong>Urutkan, Halaman, Audit Log &amp; Mode Presentasi</strong>: klik judul kolom untuk
         mengurutkan, atur jumlah baris (10–100), unduh log aktivitas lewat{' '}
         <strong>Export Audit Log</strong>, dan gunakan <strong>Mode Presentasi</strong> (tekan{' '}
@@ -200,6 +209,11 @@ const GUIDE_SECTIONS = [
         terbanyak, grafik tahap bermasalah dari form respons, serta sorotan permintaan ganti agent.
       </>,
       <>
+        <strong>Heatmap Jam Rawan &amp; Tren Skor Agent L1</strong>: lihat matriks kepadatan tiket
+        dan jumlah rating ≤ 2★ per hari &amp; slot jam operasional L1 (08–20 WIB + Luar Jam), serta
+        tabel perbandingan kenaikan/penurunan skor CSAT tiap Agent L1 terhadap periode sebelumnya.
+      </>,
+      <>
         <strong>Snapshot &amp; Perbandingan Bulanan</strong>: simpan snapshot metrik periode aktif
         dengan label bulan/pekan, lalu bandingkan dua periode (termasuk terhadap{' '}
         <em>Periode Aktif Saat Ini</em>) untuk melihat selisih skor CSAT, total tiket, tingkat
@@ -219,8 +233,9 @@ const GUIDE_SECTIONS = [
     items: [
       <>
         Klik <strong>Muat dari Google Sheet</strong> (atau <strong>Sheet bawaan</strong> untuk kembali
-        ke sheet default tim), aktifkan sinkronisasi berkala, atau upload file CSV/Excel respons
-        secara langsung.
+        ke sheet default tim), atur interval <strong>Auto-Sync</strong> berkala (2–10 menit atau
+        Matikan, otomatis jeda saat tab browser di latar belakang), atau upload file CSV/Excel
+        respons secara langsung.
       </>,
       <>
         <strong>Notifikasi &amp; Auto-Update Status Dibalas</strong>: setiap ada pengisian Google
@@ -299,6 +314,13 @@ const GUIDE_SECTIONS = [
         / <strong>Export Bermasalah</strong> (lengkap dengan kolom <em>Sumber Nomor</em>), perbaiki
         nama &amp; nomor di Excel berdasarkan <strong>Ticket No</strong>, lalu unggah kembali lewat{' '}
         <strong>Import Koreksi (Excel/CSV)</strong> dengan opsi simpan otomatis ke Master DT.
+      </>,
+      <>
+        <strong>Rapikan Format Nomor &amp; Cek Duplikat Lintas DT</strong>: gunakan tombol{' '}
+        <strong>Rapikan Format</strong> untuk menyeragamkan semua nomor valid (08…, spasi, atau
+        tanda strip) ke format standar <code>628…</code> dalam 1 klik, serta buka panel{' '}
+        <strong>Cek Duplikat Lintas DT</strong> untuk mengaudit nomor yang terpakai di beberapa Kode
+        Distributor berbeda.
       </>,
       <>
         Kelola daftar <strong>Master Kontak per Kode Distributor</strong> langsung dari panel khusus

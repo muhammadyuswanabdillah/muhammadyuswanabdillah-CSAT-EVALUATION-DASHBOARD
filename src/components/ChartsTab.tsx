@@ -15,6 +15,9 @@ import {
   GitMerge,
   Clock,
   Tags,
+  Flame,
+  ArrowUpRight,
+  ArrowDownRight,
 } from 'lucide-react';
 import type {
   DateRange,
@@ -31,8 +34,10 @@ import type {
 import {
   buildPeriodSnapshot,
   classifyComplaintTopics,
+  computeAgentCsatTrends,
   computeChannelFunnelStats,
   computeRootCausePareto,
+  computeTicketTimeHeatmap,
   escHtml,
   fmtAvg,
   fmtDate,
@@ -116,6 +121,7 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
   const [snapshotLabelInput, setSnapshotLabelInput] = useState('');
   const [compareBaselineId, setCompareBaselineId] = useState<string>('');
   const [compareTargetId, setCompareTargetId] = useState<string>('__current');
+  const [agentTrendSort, setAgentTrendSort] = useState<'decline' | 'volume'>('decline');
   const base = useMemo(
     () => (period ? rows.filter((r) => inRange(r, period.a, period.b)) : rows),
     [rows, period]
@@ -226,6 +232,26 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
     () => computeRootCausePareto(base, rootCauses),
     [base, rootCauses]
   );
+
+  const heatmapData = useMemo(() => computeTicketTimeHeatmap(base), [base]);
+
+  const agentTrends = useMemo(
+    () => computeAgentCsatTrends({ rows, period }),
+    [rows, period]
+  );
+
+  const sortedAgentTrends = useMemo(() => {
+    const list = agentTrends.rows.slice();
+    if (agentTrendSort === 'volume') {
+      list.sort(
+        (a, b) =>
+          b.currentCount - a.currentCount ||
+          b.baselineCount - a.baselineCount ||
+          a.agent.localeCompare(b.agent)
+      );
+    }
+    return list;
+  }, [agentTrends.rows, agentTrendSort]);
 
   const currentSnapshotPreview = useMemo(
     () =>
@@ -1458,6 +1484,220 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
                   </div>
                 );
               })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Heatmap Jam Rawan & Tren Naik/Turun Agent L1 */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        {/* Heatmap Jam Rawan Tiket */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4 xl:col-span-6">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Flame className="h-4 w-4 text-[var(--warning)]" />
+                <h3 className="text-sm font-bold text-[var(--text)]">
+                  Heatmap Jam Rawan Tiket (Senin–Minggu)
+                </h3>
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                Distribusi volume tiket &amp; rating ≤ 2★ per hari dan slot jam operasional L1.
+              </p>
+            </div>
+            {(heatmapData.peakCell || heatmapData.riskiestCell) && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono-num">
+                {heatmapData.peakCell && (
+                  <span className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 text-[var(--text)]">
+                    Puncak: <strong>{heatmapData.peakCell.dayLabel} {heatmapData.peakCell.slotLabel}</strong> ({heatmapData.peakCell.total})
+                  </span>
+                )}
+                {heatmapData.riskiestCell && (
+                  <span className="rounded-md bg-[var(--danger-soft)] px-2 py-1 font-semibold text-[var(--danger)]">
+                    Rawan ≤2★: {heatmapData.riskiestCell.dayLabel} {heatmapData.riskiestCell.slotLabel} ({heatmapData.riskiestCell.lowCount})
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {heatmapData.datedCount === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-10 text-center text-xs text-[var(--muted)]">
+              Belum ada tiket bertanggal &amp; jam valid pada periode aktif untuk membentuk heatmap.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[500px] border-separate border-spacing-1 text-center text-[11px]">
+                <thead>
+                  <tr className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                    <th className="px-2 py-1 text-left">Hari</th>
+                    {heatmapData.slotLabels.map((slot) => (
+                      <th key={slot} className="px-1.5 py-1 whitespace-nowrap">
+                        {slot}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {heatmapData.matrix.map((rowCells, dIdx) => (
+                    <tr key={heatmapData.dayLabels[dIdx]}>
+                      <td className="px-2 py-1.5 text-left font-bold text-[var(--text)]">
+                        {heatmapData.dayLabels[dIdx]}
+                      </td>
+                      {rowCells.map((cell) => {
+                        const ratio = heatmapData.maxCount > 0 ? cell.total / heatmapData.maxCount : 0;
+                        const isRisky = cell.lowCount > 0 && cell.lowCount >= Math.ceil(cell.total * 0.5);
+                        const cellBg =
+                          cell.total === 0
+                            ? 'bg-[var(--surface-subtle)] text-[var(--muted)]/60'
+                            : isRisky
+                              ? 'bg-[var(--danger-soft)] text-[var(--danger)] border border-[var(--danger)]/35'
+                              : ratio >= 0.7
+                                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                                : ratio >= 0.35
+                                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                  : 'bg-[var(--surface-subtle)] text-[var(--text)] border border-[var(--border)]';
+                        return (
+                          <td
+                            key={cell.slotLabel}
+                            title={
+                              cell.total > 0
+                                ? `${cell.dayLabel} ${cell.slotLabel}: ${cell.total} tiket · ${cell.lowCount} rating ≤ 2★${cell.avgRating !== null ? ` · Avg ${cell.avgRating}★` : ''}`
+                                : `${cell.dayLabel} ${cell.slotLabel}: 0 tiket`
+                            }
+                            className={`rounded-md px-1.5 py-1.5 font-mono-num transition-colors ${cellBg}`}
+                          >
+                            <div className="font-bold leading-tight">
+                              {cell.total > 0 ? cell.total : '·'}
+                            </div>
+                            {cell.lowCount > 0 && (
+                              <div className="text-[9px] font-semibold leading-none opacity-90">
+                                {cell.lowCount}★↓
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Tren Naik/Turun Skor CSAT per Agent L1 */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4 xl:col-span-6">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <TrendingUp className="h-4 w-4 text-[var(--accent)]" />
+                <h3 className="text-sm font-bold text-[var(--text)]">
+                  Tren Naik / Turun Skor CSAT per Agent L1
+                </h3>
+              </div>
+              <p className="mt-0.5 font-mono-num text-[11px] text-[var(--muted)]">
+                Pembanding: {agentTrends.baselineLabel} → {agentTrends.currentLabel}
+              </p>
+            </div>
+            <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setAgentTrendSort('decline')}
+                className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                  agentTrendSort === 'decline'
+                    ? 'bg-[var(--surface)] text-[var(--text)] shadow-sm'
+                    : 'text-[var(--muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                Penurunan Terbesar
+              </button>
+              <button
+                type="button"
+                onClick={() => setAgentTrendSort('volume')}
+                className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                  agentTrendSort === 'volume'
+                    ? 'bg-[var(--surface)] text-[var(--text)] shadow-sm'
+                    : 'text-[var(--muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                Volume Terbanyak
+              </button>
+            </div>
+          </div>
+
+          {sortedAgentTrends.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-10 text-center text-xs text-[var(--muted)]">
+              Belum ada data agent yang cukup pada periode ini untuk membandingkan tren.
+            </div>
+          ) : (
+            <div className="max-h-[300px] overflow-auto rounded-lg border border-[var(--border)]">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="sticky top-0 z-10 bg-[var(--surface-subtle)]">
+                  <tr className="border-b border-[var(--border)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                    <th className="px-3 py-2">Agent L1</th>
+                    <th className="px-3 py-2 text-right">Sebelumnya</th>
+                    <th className="px-3 py-2 text-right">Saat Ini</th>
+                    <th className="px-3 py-2 text-right">Delta</th>
+                    <th className="px-3 py-2 text-right">Arah Tren</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedAgentTrends.map((row) => (
+                    <tr
+                      key={row.agent}
+                      className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-subtle)]"
+                    >
+                      <td className="px-3 py-2 font-semibold text-[var(--text)]">
+                        <div>{row.agent}</div>
+                        <div className="font-mono-num text-[10px] font-normal text-[var(--muted)]">
+                          {row.baselineCount} → {row.currentCount} tiket
+                          {row.currentLowCount > 0 ? ` · ${row.currentLowCount} rendah` : ''}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono-num text-[var(--muted)]">
+                        {row.baselineAvg !== null ? `${row.baselineAvg.toFixed(2)}★` : '–'}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono-num font-bold text-[var(--text)]">
+                        {row.currentAvg !== null ? `${row.currentAvg.toFixed(2)}★` : '–'}
+                      </td>
+                      <td
+                        className={`px-3 py-2 text-right font-mono-num font-bold ${
+                          row.direction === 'up'
+                            ? 'text-[var(--success)]'
+                            : row.direction === 'down'
+                              ? 'text-[var(--danger)]'
+                              : 'text-[var(--muted)]'
+                        }`}
+                      >
+                        {row.delta !== null
+                          ? `${row.delta > 0 ? '+' : ''}${row.delta.toFixed(2)}`
+                          : '–'}
+                      </td>
+                      <td className="px-3 py-2 text-right whitespace-nowrap">
+                        {row.direction === 'up' ? (
+                          <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--success)]">
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                            Membaik
+                          </span>
+                        ) : row.direction === 'down' ? (
+                          <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--danger)]">
+                            <ArrowDownRight className="h-3.5 w-3.5" />
+                            Menurun
+                          </span>
+                        ) : row.direction === 'flat' ? (
+                          <span className="inline-flex items-center gap-0.5 text-[var(--muted)]">
+                            <Minus className="h-3 w-3" />
+                            Stabil
+                          </span>
+                        ) : (
+                          <span className="text-[var(--muted)]">Data 1 sisi</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>

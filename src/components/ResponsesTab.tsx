@@ -9,7 +9,13 @@ import {
   FileText,
   RotateCcw,
 } from 'lucide-react';
-import type { FormResponse, PeriodPreset, RespColMap, TicketRow } from '../types/csat';
+import type {
+  FormResponse,
+  PeriodPreset,
+  RespColMap,
+  RespPollIntervalSec,
+  TicketRow,
+} from '../types/csat';
 import { RESP_DEFAULT_URL } from '../data/defaults';
 import {
   findMatchedTicketsForResp,
@@ -29,7 +35,10 @@ interface ResponsesTabProps {
   respUrl: string;
   respStatusMsg: string;
   isLoadingSheet: boolean;
+  respPollSec: RespPollIntervalSec;
+  lastSheetSyncAt: string;
   autoMarkResponded: boolean;
+  onChangeRespPollSec: (sec: RespPollIntervalSec) => void;
   onToggleAutoMarkResponded: (next: boolean) => void;
   onChangeRespUrl: (url: string) => void;
   onLoadSheet: (urlOverride?: string) => void;
@@ -45,7 +54,10 @@ export const ResponsesTab: React.FC<ResponsesTabProps> = ({
   respUrl,
   respStatusMsg,
   isLoadingSheet,
+  respPollSec,
+  lastSheetSyncAt,
   autoMarkResponded,
+  onChangeRespPollSec,
   onToggleAutoMarkResponded,
   onChangeRespUrl,
   onLoadSheet,
@@ -245,21 +257,43 @@ export const ResponsesTab: React.FC<ResponsesTabProps> = ({
             }}
           />
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--text)]">
-            <input
-              type="checkbox"
-              checked={autoMarkResponded}
-              onChange={(e) => onToggleAutoMarkResponded(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-[var(--border)] text-[var(--accent)] focus:ring-[var(--accent)]"
-            />
-            <span>
-              Otomatis ubah status tiket ke <strong>Dibalas</strong> saat respons Google Form cocok
-            </span>
-          </label>
-          {respStatusMsg && (
-            <div className="text-xs text-[var(--muted)]">{respStatusMsg}</div>
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--text)]">
+              <input
+                type="checkbox"
+                checked={autoMarkResponded}
+                onChange={(e) => onToggleAutoMarkResponded(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-[var(--border)] text-[var(--accent)] focus:ring-[var(--accent)]"
+              />
+              <span>
+                Otomatis ubah status tiket ke <strong>Dibalas</strong> saat respons Google Form cocok
+              </span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-xs text-[var(--muted)]">
+              <span>Auto-Sync:</span>
+              <select
+                value={respPollSec}
+                onChange={(e) => onChangeRespPollSec(Number(e.target.value) as RespPollIntervalSec)}
+                aria-label="Interval auto-sync Google Sheet respons"
+                className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs font-semibold text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+              >
+                <option value={0}>Mati (Manual)</option>
+                <option value={120}>Setiap 2 Menit</option>
+                <option value={180}>Setiap 3 Menit</option>
+                <option value={300}>Setiap 5 Menit</option>
+                <option value={600}>Setiap 10 Menit</option>
+              </select>
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+            {lastSheetSyncAt && (
+              <span className="font-mono-num">
+                Sync Sheet: <strong className="text-[var(--text)]">{lastSheetSyncAt}</strong>
+              </span>
+            )}
+            {respStatusMsg && <span>{respStatusMsg}</span>}
+          </div>
         </div>
       </div>
 

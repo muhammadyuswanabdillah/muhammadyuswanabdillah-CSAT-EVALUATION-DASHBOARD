@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Send,
@@ -41,6 +41,12 @@ import {
   Zap,
   CalendarClock,
   Sparkles,
+  Search,
+  Command,
+  CornerDownLeft,
+  ArrowUp,
+  ArrowDown,
+  Ticket,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import {
@@ -144,9 +150,22 @@ export const PreviewQueueModal: React.FC<PreviewQueueModalProps> = ({
     setText(initialText);
   }, [row, initialPhone, initialText]);
 
-  if (!row) return null;
+  const isPhoneValid = row ? validPhone(normPhone(phone)) : false;
 
-  const isPhoneValid = validPhone(normPhone(phone));
+  useEffect(() => {
+    if (!row) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        if (!isPhoneValid) return;
+        e.preventDefault();
+        onSendWA(text, phone);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [row, isPhoneValid, text, phone, onSendWA]);
+
+  if (!row) return null;
 
   const handleApplySnippet = (snippetTpl: string) => {
     const resolved = onFormatSnippet ? onFormatSnippet(row, snippetTpl) : snippetTpl;
@@ -298,7 +317,11 @@ export const PreviewQueueModal: React.FC<PreviewQueueModalProps> = ({
 
           <p className="text-xs text-[var(--muted)]">
             Perubahan teks hanya berlaku untuk pengiriman pesan ini. Untuk mengubah semua pesan,
-            buka menu <strong>Template WA &amp; Email</strong>.
+            buka menu <strong>Template WA &amp; Email</strong>. Tekan{' '}
+            <kbd className="rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--text)]">
+              Ctrl+Enter
+            </kbd>{' '}
+            untuk kirim{queueInfo ? ' & lanjut antrean' : ''} langsung.
           </p>
         </div>
 
@@ -4440,4 +4463,258 @@ export const EscalationMonitorModal: React.FC<EscalationMonitorModalProps> = ({
     </div>
   );
 };
+
+/* ===== Command Palette Modal (Ctrl+K) ===== */
+export interface CommandPaletteActionItem {
+  id: string;
+  group: 'Tab' | 'Aksi Cepat';
+  label: string;
+  subtitle?: string;
+  keywords?: string;
+  onSelect: () => void;
+}
+
+interface CommandPaletteModalProps {
+  open: boolean;
+  rows: TicketRow[];
+  statuses: Record<string, TicketStatus>;
+  sent: Record<string, string>;
+  names: Record<string, string>;
+  clientContacts: Record<string, ClientContactOverride>;
+  actions: CommandPaletteActionItem[];
+  onSelectTicket: (ticketNo: string) => void;
+  onClose: () => void;
+}
+
+export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
+  open,
+  rows,
+  statuses,
+  sent,
+  names,
+  clientContacts,
+  actions,
+  onSelectTicket,
+  onClose,
+}) => {
+  const [query, setQuery] = useState('');
+  const [activeIdx, setActiveIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery('');
+    setActiveIdx(0);
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const matchedActions = actions
+      .filter((item) => {
+        if (!q) return true;
+        return `${item.label} ${item.subtitle || ''} ${item.keywords || ''}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .map((item) => ({
+        key: `act:${item.id}`,
+        kind: item.group as 'Tab' | 'Aksi Cepat',
+        label: item.label,
+        subtitle: item.subtitle || '',
+        badge: item.group,
+        run: () => {
+          onClose();
+          item.onSelect();
+        },
+      }));
+
+    const matchedTickets = rows
+      .filter((r) => {
+        if (!q) return false;
+        const reqName = nameOf(r, names, clientContacts);
+        return [
+          r['Ticket No'],
+          r['Client Code'],
+          r['Client Name'],
+          reqName,
+          r['Resolver'],
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
+      })
+      .slice(0, 10)
+      .map((r) => {
+        const rating = ratingOf(r);
+        const st = statusOf(r, statuses, sent);
+        const reqName = nameOf(r, names, clientContacts);
+        return {
+          key: `tkt:${r['Ticket No']}`,
+          kind: 'Tiket' as const,
+          label: `${r['Ticket No']} · ${r['Client Name'] || r['Client Code'] || 'Distributor'}`,
+          subtitle: `${reqName || '–'} · Agent ${r['Resolver'] || '–'} · ${
+            rating ? `${rating}★` : 'Tanpa rating'
+          }`,
+          badge: st,
+          run: () => {
+            onClose();
+            onSelectTicket(r['Ticket No']);
+          },
+        };
+      });
+
+    return [...matchedActions.slice(0, q ? 10 : 12), ...matchedTickets];
+  }, [query, actions, rows, statuses, sent, names, clientContacts, onSelectTicket, onClose]);
+
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [query]);
+
+  useEffect(() => {
+    if (!open) return;
+    const activeEl = listRef.current?.querySelector<HTMLButtonElement>(
+      `[data-cmd-idx="${activeIdx}"]`
+    );
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  }, [activeIdx, open]);
+
+  if (!open) return null;
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIdx((i) => (results.length > 0 ? (i + 1) % results.length : 0));
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIdx((i) =>
+        results.length > 0 ? (i - 1 + results.length) % results.length : 0
+      );
+      return;
+    }
+    if (e.key === 'Enter') {
+      const target = results[activeIdx];
+      if (target) {
+        e.preventDefault();
+        target.run();
+      }
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-start justify-center bg-slate-950/60 px-4 pt-16 sm:pt-24 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command Palette Navigasi Cepat"
+        onKeyDown={handleKeyDown}
+        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex items-center gap-2.5 border-b border-[var(--border)] px-4 py-3">
+          <Search className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Ketik perintah, nama tab, nomor tiket, kode DT, distributor, atau agent…"
+            className="w-full bg-transparent text-sm text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup Command Palette"
+            className="rounded-md border border-[var(--border)] px-2 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--muted)] hover:text-[var(--text)]"
+          >
+            ESC
+          </button>
+        </div>
+
+        <div ref={listRef} className="max-h-[58vh] overflow-y-auto p-2 space-y-1">
+          {results.length === 0 ? (
+            <div className="px-4 py-10 text-center text-xs text-[var(--muted)]">
+              Tidak ada tab, aksi cepat, atau tiket yang cocok dengan “{query}”.
+            </div>
+          ) : (
+            results.map((item, idx) => {
+              const isSelected = idx === activeIdx;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  data-cmd-idx={idx}
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={item.run}
+                  className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                    isSelected
+                      ? 'bg-[var(--accent-soft)] text-[var(--text)]'
+                      : 'text-[var(--text)] hover:bg-[var(--surface-subtle)]'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {item.kind === 'Tiket' ? (
+                      <Ticket className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                    ) : item.kind === 'Tab' ? (
+                      <Layers className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+                    ) : (
+                      <Zap className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-[var(--text)]">
+                        {item.label}
+                      </div>
+                      {item.subtitle && (
+                        <div className="truncate text-[11px] text-[var(--muted)]">
+                          {item.subtitle}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--muted)] whitespace-nowrap">
+                    {item.badge}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-2 text-[11px] text-[var(--muted)]">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1">
+              <ArrowUp className="h-3 w-3" />
+              <ArrowDown className="h-3 w-3" />
+              Pilih
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <CornerDownLeft className="h-3 w-3" />
+              Buka
+            </span>
+          </div>
+          <span className="inline-flex items-center gap-1 font-mono-num">
+            <Command className="h-3 w-3" />
+            {query.trim()
+              ? `${results.length} hasil cocok`
+              : `${rows.length} tiket siap dicari · ketik nomor tiket/DT`}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 
