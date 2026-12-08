@@ -733,7 +733,7 @@ export const ToastBar: React.FC<{ toasts: ToastMessage[] }> = ({ toasts }) => {
         <div
           key={t.id}
           role="status"
-          className="rounded-lg border border-slate-700/60 bg-slate-900 px-4 py-2 text-xs font-medium text-white shadow-lg"
+          className="anim-toast rounded-lg border border-slate-700/60 bg-slate-900 px-4 py-2 text-xs font-medium text-white shadow-lg"
         >
           {t.text}
         </div>

@@ -122,6 +122,16 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  html,
+  body,
+  aside,
+  header {
+    transition:
+      background-color 240ms ease,
+      border-color 220ms ease,
+      color 180ms ease;
+  }
+
   @keyframes gaugeNeedle {
     from {
       transform: rotate(-90deg);
@@ -130,10 +140,159 @@
       transform: rotate(var(--deg));
     }
   }
+
+  @keyframes tabPanelEnter {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes layoutShellEnter {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.995);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes popoverEnter {
+    from {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes modalBackdropEnter {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes modalDialogEnter {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.975);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes toastSlideIn {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
   .needle-anim {
     transform-origin: 120px 120px;
     transform: rotate(var(--deg));
     animation: gaugeNeedle 0.9s cubic-bezier(0.25, 1.15, 0.45, 1) both;
+  }
+
+  .anim-tab-enter {
+    animation: tabPanelEnter 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .anim-layout-enter {
+    animation: layoutShellEnter 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .anim-popover {
+    transform-origin: top right;
+    animation: popoverEnter 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .anim-popover-left {
+    transform-origin: bottom left;
+    animation: popoverEnter 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .anim-toast {
+    animation: toastSlideIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .anim-accordion {
+    display: grid;
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition:
+      grid-template-rows 300ms cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 220ms ease;
+  }
+
+  .anim-accordion[data-collapsed="true"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .anim-accordion > div {
+    overflow: hidden;
+  }
+
+  .nav-item-motion {
+    transition:
+      background-color 180ms ease,
+      color 180ms ease,
+      transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .nav-item-motion:hover:not([data-active="true"]) {
+    transform: translateX(3px);
+  }
+
+  .nav-item-motion:active {
+    transform: scale(0.98);
+  }
+
+  .topnav-tab-motion {
+    transition:
+      background-color 180ms ease,
+      color 180ms ease,
+      box-shadow 180ms ease,
+      transform 160ms ease;
+  }
+
+  .topnav-tab-motion:hover {
+    transform: translateY(-1px);
+  }
+
+  .topnav-tab-motion:active {
+    transform: scale(0.97);
+  }
+
+  [role="dialog"]:not([aria-label="Mode presentasi"]) {
+    animation: modalDialogEnter 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  [role="dialog"][aria-label="Mode presentasi"] {
+    animation: tabPanelEnter 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  div:has(> [role="dialog"]:not([aria-label="Mode presentasi"])) {
+    animation: modalBackdropEnter 180ms ease-out both;
   }
 }
 
@@ -141,5 +300,9 @@
   .needle-anim {
     transform-origin: 120px 120px;
     transform: rotate(var(--deg));
+  }
+
+  .anim-accordion[data-collapsed="true"] {
+    display: none;
   }
 }

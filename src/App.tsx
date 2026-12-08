@@ -5875,7 +5875,7 @@ export default function App() {
 
       {/* Left Sidebar Navigation: Full 260px in Klasik, 72px Icon Rail in Fokus, Mobile Drawer in Top Nav */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-[var(--border)] bg-[var(--surface)] transition-transform duration-200 ${
+        className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-[var(--border)] bg-[var(--surface)] transition-[transform,width,padding] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           layoutMode === 'topnav'
             ? 'w-[260px] lg:hidden'
             : layoutMode === 'compact'
@@ -5885,13 +5885,13 @@ export default function App() {
       >
         {/* Brand */}
         <div
-          className={`flex items-center justify-between border-b border-[var(--border)] ${
+          className={`flex items-center justify-between border-b border-[var(--border)] transition-all duration-300 ${
             layoutMode === 'compact' ? 'px-4 py-4 lg:justify-center lg:px-2 lg:py-3.5' : 'px-4 py-4'
           }`}
         >
           <div className="flex items-center gap-3">
             <div
-              className={`shrink-0 overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-sm ${
+              className={`shrink-0 overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-sm transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                 layoutMode === 'compact' ? 'h-16 w-16 lg:h-11 lg:w-11 lg:rounded-xl' : 'h-16 w-16'
               }`}
             >
@@ -5943,11 +5943,12 @@ export default function App() {
                   key={item.key}
                   type="button"
                   title={item.label}
+                  data-active={isActive ? 'true' : 'false'}
                   onClick={() => {
                     selectTab(item.key);
                     setMobileMenuOpen(false);
                   }}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-semibold transition-colors ${
+                  className={`nav-item-motion flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-semibold ${
                     layoutMode === 'compact'
                       ? 'justify-between lg:justify-center lg:px-0 lg:py-2.5'
                       : 'justify-between'
@@ -6118,7 +6119,7 @@ export default function App() {
         {layoutMode === 'compact' && dataMenuOpen && (
           <div
             ref={dataMenuRef}
-            className="hidden lg:block fixed left-[80px] bottom-16 z-50 w-64 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-xl space-y-1"
+            className="anim-popover-left hidden lg:block fixed left-[80px] bottom-16 z-50 w-64 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-xl space-y-1"
           >
             <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
               Kelola Data
@@ -6129,7 +6130,7 @@ export default function App() {
         {layoutMode === 'compact' && appearanceMenuOpen && (
           <div
             ref={appearanceMenuRef}
-            className="hidden lg:block fixed left-[80px] bottom-3 z-50 w-64 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 shadow-xl"
+            className="anim-popover-left hidden lg:block fixed left-[80px] bottom-3 z-50 w-64 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 shadow-xl"
           >
             {renderAppearanceControls(() => setAppearanceMenuOpen(false))}
           </div>
@@ -6137,7 +6138,7 @@ export default function App() {
       </aside>
 
       {/* Main Content Shell */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div key={layoutMode} className="anim-layout-enter flex min-w-0 flex-1 flex-col">
         {layoutMode === 'topnav' ? (
           /* ===== Top Nav Layout Header ===== */
           <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-sm">
@@ -6200,7 +6201,7 @@ export default function App() {
                     <ChevronDown className="h-3 w-3 opacity-70" />
                   </button>
                   {dataMenuOpen && (
-                    <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-60 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-xl space-y-1">
+                    <div className="anim-popover absolute right-0 top-[calc(100%+8px)] z-50 w-60 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-xl space-y-1">
                       {renderDataMenuItems(() => setDataMenuOpen(false))}
                     </div>
                   )}
@@ -6225,7 +6226,7 @@ export default function App() {
                     <ChevronDown className="h-3 w-3 opacity-70" />
                   </button>
                   {appearanceMenuOpen && (
-                    <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-64 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 shadow-xl">
+                    <div className="anim-popover absolute right-0 top-[calc(100%+8px)] z-50 w-64 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 shadow-xl">
                       {renderAppearanceControls(() => setAppearanceMenuOpen(false))}
                     </div>
                   )}
@@ -6285,7 +6286,7 @@ export default function App() {
                         key={item.key}
                         type="button"
                         onClick={() => selectTab(item.key)}
-                        className={`relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 xl:px-2.5 text-[11.5px] xl:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        className={`topnav-tab-motion relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 xl:px-2.5 text-[11.5px] xl:text-xs font-semibold whitespace-nowrap shrink-0 ${
                           isActive
                             ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]/25'
                             : 'text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]'
@@ -6474,7 +6475,8 @@ export default function App() {
               onDeleteGitHubBanner={(idx) => handleDeleteGitHubBanner(idx, true)}
             />
 
-            {activeTab === 'tickets' && (
+            <div key={activeTab} className="anim-tab-enter">
+              {activeTab === 'tickets' && (
               <TicketsTab
                 rows={rows}
                 filteredAndSorted={filteredTicketItems}
@@ -6826,9 +6828,10 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'guide' && <GuideTab />}
+              {activeTab === 'guide' && <GuideTab />}
 
-            {activeTab === 'updates' && <UpdateLogTab />}
+              {activeTab === 'updates' && <UpdateLogTab />}
+            </div>
           </div>
         </main>
 
