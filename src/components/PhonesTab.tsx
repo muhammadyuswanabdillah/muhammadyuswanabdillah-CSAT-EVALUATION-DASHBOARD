@@ -29,6 +29,7 @@ import {
   toCSV,
   validPhone,
 } from '../utils/csatHelpers';
+import { PaginationBar } from './PaginationBar';
 
 interface PhonesTabProps {
   rows: TicketRow[];
@@ -225,7 +226,12 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
     tone: 'success' | 'warning';
     text: string;
   } | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
+  const [dupPage, setDupPage] = useState(1);
+  const [masterPage, setMasterPage] = useState(1);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const tableWrapRef = useRef<HTMLDivElement | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -257,6 +263,37 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
         .filter(([, v]) => Boolean(v?.name || v?.phone))
         .sort((a, b) => a[0].localeCompare(b[0])),
     [clientContacts]
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, rows]);
+
+  useEffect(() => {
+    setMasterPage(1);
+  }, [masterEntries.length]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const pageItems = useMemo(
+    () => filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filtered, safePage, pageSize]
+  );
+
+  const goPage = (nextPage: number) => {
+    setPage(nextPage);
+    tableWrapRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
+
+  const masterPageSize = 10;
+  const safeMasterPage = Math.min(
+    Math.max(1, masterPage),
+    Math.max(1, Math.ceil(masterEntries.length / masterPageSize))
+  );
+  const pagedMasterEntries = useMemo(
+    () =>
+      masterEntries.slice((safeMasterPage - 1) * masterPageSize, safeMasterPage * masterPageSize),
+    [masterEntries, safeMasterPage]
   );
 
   const modifiedCount = Object.keys(phones).length + Object.keys(names).length;
@@ -633,7 +670,15 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {duplicatePhoneGroups.map((g) => (
+                  {duplicatePhoneGroups
+                    .slice(
+                      (Math.min(Math.max(1, dupPage), Math.max(1, Math.ceil(duplicatePhoneGroups.length / 8))) -
+                        1) *
+                        8,
+                      Math.min(Math.max(1, dupPage), Math.max(1, Math.ceil(duplicatePhoneGroups.length / 8))) *
+                        8
+                    )
+                    .map((g) => (
                     <tr
                       key={g.phone}
                       className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-subtle)]"
@@ -670,6 +715,17 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
                   ))}
                 </tbody>
               </table>
+              {duplicatePhoneGroups.length > 8 && (
+                <PaginationBar
+                  compact
+                  className="px-4 py-2.5"
+                  page={dupPage}
+                  totalItems={duplicatePhoneGroups.length}
+                  pageSize={8}
+                  onPageChange={setDupPage}
+                  itemLabel="grup nomor"
+                />
+              )}
             </div>
           )}
         </div>
@@ -718,7 +774,7 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {masterEntries.map(([code, item]) => (
+                  {pagedMasterEntries.map(([code, item]) => (
                     <tr
                       key={code}
                       className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-subtle)]"
@@ -747,6 +803,17 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
                   ))}
                 </tbody>
               </table>
+              {masterEntries.length > masterPageSize && (
+                <PaginationBar
+                  compact
+                  className="px-4 py-2.5"
+                  page={safeMasterPage}
+                  totalItems={masterEntries.length}
+                  pageSize={masterPageSize}
+                  onPageChange={setMasterPage}
+                  itemLabel="distributor"
+                />
+              )}
             </div>
           )}
         </div>
@@ -799,7 +866,10 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
         </div>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+      <div
+        ref={tableWrapRef}
+        className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]"
+      >
         <div className="overflow-x-auto">
           <table className="w-full min-w-[780px] border-collapse text-left text-sm">
             <thead>
@@ -812,7 +882,7 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
               </tr>
             </thead>
             <tbody>
-              {filtered.map((r) => {
+              {pageItems.map((r) => {
                 const k = r['Ticket No'];
                 return (
                   <PhoneRowItem
@@ -837,6 +907,19 @@ export const PhonesTab: React.FC<PhonesTabProps> = ({
           </div>
         )}
       </div>
+
+      <PaginationBar
+        page={safePage}
+        totalItems={filtered.length}
+        pageSize={pageSize}
+        onPageChange={goPage}
+        pageSizeOptions={[10, 15, 25, 50]}
+        onPageSizeChange={(n) => {
+          setPageSize(n);
+          setPage(1);
+        }}
+        itemLabel="kontak"
+      />
 
       <div className="flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />

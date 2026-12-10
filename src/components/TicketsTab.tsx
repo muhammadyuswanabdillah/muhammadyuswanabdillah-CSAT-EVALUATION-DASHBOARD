@@ -83,6 +83,7 @@ import {
   statusOf,
   validPhone,
 } from '../utils/csatHelpers';
+import { PaginationBar } from './PaginationBar';
 
 interface TicketsTabProps {
   rows: TicketRow[];
@@ -295,6 +296,8 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
   const [agentPopOpen, setAgentPopOpen] = useState(false);
   const [showScorecard, setShowScorecard] = useState(false);
   const [scorecardTab, setScorecardTab] = useState<'agent' | 'pic'>('agent');
+  const [scorecardAgentPage, setScorecardAgentPage] = useState(1);
+  const [scorecardPicPage, setScorecardPicPage] = useState(1);
   const [editingScheduleTicketNo, setEditingScheduleTicketNo] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
@@ -1020,7 +1023,20 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                       </tr>
                     </thead>
                     <tbody>
-                      {agentScorecard.map((ag) => {
+                      {agentScorecard
+                        .slice(
+                          (Math.min(
+                            Math.max(1, scorecardAgentPage),
+                            Math.max(1, Math.ceil(agentScorecard.length / 8))
+                          ) -
+                            1) *
+                            8,
+                          Math.min(
+                            Math.max(1, scorecardAgentPage),
+                            Math.max(1, Math.ceil(agentScorecard.length / 8))
+                          ) * 8
+                        )
+                        .map((ag) => {
                         const resolvedPct =
                           ag.total > 0 ? Math.round((ag.resolved / ag.total) * 100) : 0;
                         const isFocused =
@@ -1099,6 +1115,17 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                       })}
                     </tbody>
                   </table>
+                  {agentScorecard.length > 8 && (
+                    <PaginationBar
+                      compact
+                      className="px-4 py-2.5"
+                      page={scorecardAgentPage}
+                      totalItems={agentScorecard.length}
+                      pageSize={8}
+                      onPageChange={setScorecardAgentPage}
+                      itemLabel="agent"
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -1123,7 +1150,20 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                         </tr>
                       </thead>
                       <tbody>
-                        {picWorkload.pics.map((p) => {
+                        {picWorkload.pics
+                          .slice(
+                            (Math.min(
+                              Math.max(1, scorecardPicPage),
+                              Math.max(1, Math.ceil(picWorkload.pics.length / 8))
+                            ) -
+                              1) *
+                              8,
+                            Math.min(
+                              Math.max(1, scorecardPicPage),
+                              Math.max(1, Math.ceil(picWorkload.pics.length / 8))
+                            ) * 8
+                          )
+                          .map((p) => {
                           const isPicFocused = selectedPic === p.pic;
                           return (
                             <tr
@@ -1219,6 +1259,17 @@ export const TicketsTab: React.FC<TicketsTabProps> = ({
                         })}
                       </tbody>
                     </table>
+                  )}
+                  {picWorkload.pics.length > 8 && (
+                    <PaginationBar
+                      compact
+                      className="px-4 py-2.5"
+                      page={scorecardPicPage}
+                      totalItems={picWorkload.pics.length}
+                      pageSize={8}
+                      onPageChange={setScorecardPicPage}
+                      itemLabel="PIC"
+                    />
                   )}
                 </div>
               )}

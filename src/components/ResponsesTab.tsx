@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   RefreshCw,
   Upload,
@@ -26,6 +26,7 @@ import {
   respMatchesTicket,
   splitTahap,
 } from '../utils/csatHelpers';
+import { PaginationBar } from './PaginationBar';
 
 interface ResponsesTabProps {
   rows: TicketRow[];
@@ -71,7 +72,10 @@ export const ResponsesTab: React.FC<ResponsesTabProps> = ({
   const [search, setSearch] = useState('');
   const [tahapFilter, setTahapFilter] = useState('');
   const [matchFilter, setMatchFilter] = useState<'' | 'match'>('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const tableWrapRef = useRef<HTMLDivElement | null>(null);
 
   const dateRange = useMemo(() => {
     const a = fromIso(fromStr);
@@ -122,6 +126,22 @@ export const ResponsesTab: React.FC<ResponsesTabProps> = ({
         return true;
       });
   }, [base, search, tahapFilter, matchFilter, rows, respMap]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, tahapFilter, matchFilter, fromStr, toStr, resp]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredList.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const pageItems = useMemo(
+    () => filteredList.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredList, safePage, pageSize]
+  );
+
+  const goPage = (nextPage: number) => {
+    setPage(nextPage);
+    tableWrapRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
 
   const matchCount = useMemo(
     () => (resp.length ? base.filter((x) => respMatchesTicket(x, rows, respMap)).length : null),
@@ -432,7 +452,10 @@ export const ResponsesTab: React.FC<ResponsesTabProps> = ({
       </div>
 
       {/* Table */}
-      <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+      <div
+        ref={tableWrapRef}
+        className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]"
+      >
         <div className="overflow-x-auto">
           <table className="w-full min-w-[920px] border-collapse text-left text-sm">
             <thead>
@@ -447,7 +470,7 @@ export const ResponsesTab: React.FC<ResponsesTabProps> = ({
               </tr>
             </thead>
             <tbody>
-              {filteredList.map((x) => {
+              {pageItems.map((x) => {
                 const tahaps = splitTahap(gVal(x, respMap, 'tahap'));
                 const alasan = gVal(x, respMap, 'alasan');
                 const shortAlasan =
@@ -541,6 +564,19 @@ export const ResponsesTab: React.FC<ResponsesTabProps> = ({
           </div>
         )}
       </div>
+
+      <PaginationBar
+        page={safePage}
+        totalItems={filteredList.length}
+        pageSize={pageSize}
+        onPageChange={goPage}
+        pageSizeOptions={[10, 15, 25, 50]}
+        onPageSizeChange={(n) => {
+          setPageSize(n);
+          setPage(1);
+        }}
+        itemLabel="respons"
+      />
     </div>
   );
 };

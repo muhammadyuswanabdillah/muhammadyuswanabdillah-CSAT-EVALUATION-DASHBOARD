@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   CheckCircle2,
@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { CHANGELOG_RELEASES, type UpdateCategory } from '../data/changelog';
+import { PaginationBar } from './PaginationBar';
 
 const CATEGORY_OPTIONS: Array<'Semua' | UpdateCategory> = [
   'Semua',
@@ -44,6 +45,9 @@ function getCategoryStyle(category: UpdateCategory) {
 export const UpdateLogTab: React.FC = () => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'Semua' | UpdateCategory>('Semua');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(2);
+  const timelineTopRef = useRef<HTMLDivElement | null>(null);
 
   const totals = useMemo(() => {
     let all = 0;
@@ -92,6 +96,22 @@ export const UpdateLogTab: React.FC = () => {
   }, [search, categoryFilter]);
 
   const latestRelease = CHANGELOG_RELEASES[0];
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, categoryFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredReleases.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const pageReleases = useMemo(
+    () => filteredReleases.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredReleases, safePage, pageSize]
+  );
+
+  const goPage = (nextPage: number) => {
+    setPage(nextPage);
+    timelineTopRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
 
   return (
     <div className="space-y-4">
@@ -200,6 +220,7 @@ export const UpdateLogTab: React.FC = () => {
       </div>
 
       {/* Release Timeline */}
+      <div ref={timelineTopRef} />
       {filteredReleases.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
           <p className="text-sm font-semibold text-[var(--text)]">
@@ -211,7 +232,7 @@ export const UpdateLogTab: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-4">
-          {filteredReleases.map((release) => (
+          {pageReleases.map((release) => (
             <section
               key={release.id}
               className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5"
@@ -283,6 +304,19 @@ export const UpdateLogTab: React.FC = () => {
               </div>
             </section>
           ))}
+
+          <PaginationBar
+            page={safePage}
+            totalItems={filteredReleases.length}
+            pageSize={pageSize}
+            onPageChange={goPage}
+            pageSizeOptions={[1, 2, 3, 5]}
+            onPageSizeChange={(n) => {
+              setPageSize(n);
+              setPage(1);
+            }}
+            itemLabel="rilis"
+          />
         </div>
       )}
     </div>

@@ -108,6 +108,7 @@ import {
 } from '../utils/csatHelpers';
 import { CsatGauge } from './CsatGauge';
 import { RatingDistribution } from './RatingDistribution';
+import { PaginationBar } from './PaginationBar';
 
 /* ===== 1. Message Preview / Sequential Queue Modal ===== */
 interface PreviewQueueModalProps {
@@ -3045,6 +3046,11 @@ export const DistributorHealthModal: React.FC<DistributorHealthModalProps> = ({
 }) => {
   const [tierFilter, setTierFilter] = useState<'all' | 'kritis' | 'perhatian' | 'repeat'>('all');
   const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    setPage(1);
+  }, [tierFilter, q, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -3086,6 +3092,16 @@ export const DistributorHealthModal: React.FC<DistributorHealthModalProps> = ({
       return true;
     });
   }, [list, tierFilter, q]);
+
+  const healthPageSize = 8;
+  const safeHealthPage = Math.min(
+    Math.max(1, page),
+    Math.max(1, Math.ceil(filtered.length / healthPageSize))
+  );
+  const pagedHealth = filtered.slice(
+    (safeHealthPage - 1) * healthPageSize,
+    safeHealthPage * healthPageSize
+  );
 
   if (!open) return null;
 
@@ -3185,7 +3201,7 @@ export const DistributorHealthModal: React.FC<DistributorHealthModalProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((item) => (
+                  {pagedHealth.map((item) => (
                     <tr
                       key={item.clientCode}
                       className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-subtle)]"
@@ -3276,6 +3292,17 @@ export const DistributorHealthModal: React.FC<DistributorHealthModalProps> = ({
                   ))}
                 </tbody>
               </table>
+              {filtered.length > healthPageSize && (
+                <PaginationBar
+                  compact
+                  className="px-4 py-2.5"
+                  page={safeHealthPage}
+                  totalItems={filtered.length}
+                  pageSize={healthPageSize}
+                  onPageChange={setPage}
+                  itemLabel="distributor"
+                />
+              )}
             </div>
           )}
         </div>
@@ -3844,6 +3871,11 @@ export const FollowUpAgendaModal: React.FC<FollowUpAgendaModalProps> = ({
   const [bucketFilter, setBucketFilter] = useState<'all' | FollowUpAgendaBucket>('all');
   const [picFilter, setPicFilter] = useState<string>('all');
   const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    setPage(1);
+  }, [bucketFilter, picFilter, q, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -3905,6 +3937,16 @@ export const FollowUpAgendaModal: React.FC<FollowUpAgendaModalProps> = ({
       return true;
     });
   }, [agenda, bucketFilter, picFilter, currentActorName, q]);
+
+  const agendaPageSize = 8;
+  const safeAgendaPage = Math.min(
+    Math.max(1, page),
+    Math.max(1, Math.ceil(filtered.length / agendaPageSize))
+  );
+  const pagedAgenda = filtered.slice(
+    (safeAgendaPage - 1) * agendaPageSize,
+    safeAgendaPage * agendaPageSize
+  );
 
   if (!open) return null;
 
@@ -4026,7 +4068,7 @@ export const FollowUpAgendaModal: React.FC<FollowUpAgendaModalProps> = ({
               Tidak ada jadwal follow-up aktif pada filter ini.
             </div>
           ) : (
-            filtered.map((item) => {
+            pagedAgenda.map((item) => {
               const badge = bucketBadge(item.bucket);
               const phoneReady = validPhone(item.phone);
               return (
@@ -4138,6 +4180,17 @@ export const FollowUpAgendaModal: React.FC<FollowUpAgendaModalProps> = ({
               );
             })
           )}
+          {filtered.length > agendaPageSize && (
+            <PaginationBar
+              compact
+              className="mt-2"
+              page={safeAgendaPage}
+              totalItems={filtered.length}
+              pageSize={agendaPageSize}
+              onPageChange={setPage}
+              itemLabel="agenda"
+            />
+          )}
         </div>
       </div>
     </div>
@@ -4177,6 +4230,11 @@ export const EscalationMonitorModal: React.FC<EscalationMonitorModalProps> = ({
   const [filterStatus, setFilterStatus] = useState<'active' | 'resolved' | 'all'>('active');
   const [filterPic, setFilterPic] = useState('');
   const [searchText, setSearchText] = useState('');
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filterStatus, filterPic, searchText, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -4232,6 +4290,16 @@ export const EscalationMonitorModal: React.FC<EscalationMonitorModalProps> = ({
       return true;
     });
   }, [items, filterStatus, filterPic, searchText]);
+
+  const escPageSize = 8;
+  const safeEscPage = Math.min(
+    Math.max(1, page),
+    Math.max(1, Math.ceil(filtered.length / escPageSize))
+  );
+  const pagedEsc = filtered.slice(
+    (safeEscPage - 1) * escPageSize,
+    safeEscPage * escPageSize
+  );
 
   if (!open) return null;
 
@@ -4363,7 +4431,7 @@ export const EscalationMonitorModal: React.FC<EscalationMonitorModalProps> = ({
                 : 'Tidak ada eskalasi yang cocok dengan filter saat ini.'}
             </div>
           ) : (
-            filtered.map((it) => {
+            pagedEsc.map((it) => {
               const isResolved = Boolean(it.escalation.resolved);
               const agingTone = isResolved
                 ? 'bg-[var(--success-soft)] text-[var(--success)]'
@@ -4457,6 +4525,17 @@ export const EscalationMonitorModal: React.FC<EscalationMonitorModalProps> = ({
                 </div>
               );
             })
+          )}
+          {filtered.length > escPageSize && (
+            <PaginationBar
+              compact
+              className="mt-2"
+              page={safeEscPage}
+              totalItems={filtered.length}
+              pageSize={escPageSize}
+              onPageChange={setPage}
+              itemLabel="eskalasi"
+            />
           )}
         </div>
       </div>

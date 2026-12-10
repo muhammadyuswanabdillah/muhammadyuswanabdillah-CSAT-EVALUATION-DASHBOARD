@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Copy,
   Printer,
@@ -55,6 +55,7 @@ import {
 } from '../utils/csatHelpers';
 import { CsatGauge } from './CsatGauge';
 import { RatingDistribution } from './RatingDistribution';
+import { PaginationBar } from './PaginationBar';
 
 interface ChartsTabProps {
   rows: TicketRow[];
@@ -122,6 +123,30 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
   const [compareBaselineId, setCompareBaselineId] = useState<string>('');
   const [compareTargetId, setCompareTargetId] = useState<string>('__current');
   const [agentTrendSort, setAgentTrendSort] = useState<'decline' | 'volume'>('decline');
+  const [agentTablePage, setAgentTablePage] = useState(1);
+  const [agentProgressPage, setAgentProgressPage] = useState(1);
+  const [verbatimPage, setVerbatimPage] = useState(1);
+  const [ticketsPerAgentPage, setTicketsPerAgentPage] = useState(1);
+  const [datePage, setDatePage] = useState(1);
+  const [agentTrendPage, setAgentTrendPage] = useState(1);
+  const [snapshotPage, setSnapshotPage] = useState(1);
+
+  useEffect(() => {
+    setAgentTablePage(1);
+    setAgentProgressPage(1);
+    setVerbatimPage(1);
+    setTicketsPerAgentPage(1);
+    setDatePage(1);
+    setAgentTrendPage(1);
+  }, [period, rows]);
+
+  useEffect(() => {
+    setVerbatimPage(1);
+  }, [topicSource]);
+
+  useEffect(() => {
+    setAgentTrendPage(1);
+  }, [agentTrendSort]);
   const base = useMemo(
     () => (period ? rows.filter((r) => inRange(r, period.a, period.b)) : rows),
     [rows, period]
@@ -917,7 +942,20 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {agentTable.map(({ agent, s, contacted, done, slaBreached }) => (
+                  {agentTable
+                    .slice(
+                      (Math.min(
+                        Math.max(1, agentTablePage),
+                        Math.max(1, Math.ceil(agentTable.length / 8))
+                      ) -
+                        1) *
+                        8,
+                      Math.min(
+                        Math.max(1, agentTablePage),
+                        Math.max(1, Math.ceil(agentTable.length / 8))
+                      ) * 8
+                    )
+                    .map(({ agent, s, contacted, done, slaBreached }) => (
                     <tr
                       key={agent}
                       className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-subtle)]"
@@ -953,6 +991,17 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
                   ))}
                 </tbody>
               </table>
+              {agentTable.length > 8 && (
+                <PaginationBar
+                  compact
+                  className="mt-3"
+                  page={agentTablePage}
+                  totalItems={agentTable.length}
+                  pageSize={8}
+                  onPageChange={setAgentTablePage}
+                  itemLabel="agent"
+                />
+              )}
             </div>
           )}
         </div>
@@ -980,7 +1029,20 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
             <div className="py-8 text-center text-sm text-[var(--muted)]">Belum ada data.</div>
           ) : (
             <div className="space-y-3">
-              {agentTable.map(
+              {agentTable
+                .slice(
+                  (Math.min(
+                    Math.max(1, agentProgressPage),
+                    Math.max(1, Math.ceil(agentTable.length / 8))
+                  ) -
+                    1) *
+                    8,
+                  Math.min(
+                    Math.max(1, agentProgressPage),
+                    Math.max(1, Math.ceil(agentTable.length / 8))
+                  ) * 8
+                )
+                .map(
                 ({ agent, s, pending, inProgress, done, slaBreached, donePct, contactedPct }) => {
                   const doneW = s.tot ? (done / s.tot) * 100 : 0;
                   const progW = s.tot ? (inProgress / s.tot) * 100 : 0;
@@ -1021,6 +1083,17 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
                     </div>
                   );
                 }
+              )}
+              {agentTable.length > 8 && (
+                <PaginationBar
+                  compact
+                  className="mt-3"
+                  page={agentProgressPage}
+                  totalItems={agentTable.length}
+                  pageSize={8}
+                  onPageChange={setAgentProgressPage}
+                  itemLabel="agent"
+                />
               )}
             </div>
           )}
@@ -1123,8 +1196,21 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
                 Tidak ada komentar keluhan pada tiket rating ≤ 2 di periode ini.
               </div>
             ) : (
-              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                {complaintAnalysis.verbatims.map((v) => (
+              <div className="space-y-2">
+                {complaintAnalysis.verbatims
+                  .slice(
+                    (Math.min(
+                      Math.max(1, verbatimPage),
+                      Math.max(1, Math.ceil(complaintAnalysis.verbatims.length / 4))
+                    ) -
+                      1) *
+                      4,
+                    Math.min(
+                      Math.max(1, verbatimPage),
+                      Math.max(1, Math.ceil(complaintAnalysis.verbatims.length / 4))
+                    ) * 4
+                  )
+                  .map((v) => (
                   <div
                     key={v.ticketNo}
                     className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs space-y-1"
@@ -1141,6 +1227,17 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
                     <p className="text-xs italic text-[var(--text)] leading-snug">“{v.answer}”</p>
                   </div>
                 ))}
+                {complaintAnalysis.verbatims.length > 4 && (
+                  <PaginationBar
+                    compact
+                    className="mt-2"
+                    page={verbatimPage}
+                    totalItems={complaintAnalysis.verbatims.length}
+                    pageSize={4}
+                    onPageChange={setVerbatimPage}
+                    itemLabel="komentar"
+                  />
+                )}
               </div>
             )}
           </div>
@@ -1237,24 +1334,50 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
             {ticketsPerAgent.list.length === 0 ? (
               <div className="py-6 text-center text-xs text-[var(--muted)]">Belum ada data.</div>
             ) : (
-              ticketsPerAgent.list.map((g) => (
-                <div
-                  key={g.label}
-                  title={`${g.label}: ${g.n.length} tiket, rata-rata ${fmtAvg(g.n)}`}
-                  className="grid grid-cols-[minmax(0,145px)_1fr_72px] items-center gap-2.5 text-xs"
-                >
-                  <span className="truncate font-medium text-[var(--text)]">{g.label}</span>
-                  <div className="border-l border-[var(--border)]">
-                    <div
-                      className="h-3 rounded-r bg-[var(--accent)] transition-all"
-                      style={{ width: `${(g.n.length / ticketsPerAgent.max) * 100}%` }}
-                    />
+              <>
+                {ticketsPerAgent.list
+                  .slice(
+                    (Math.min(
+                      Math.max(1, ticketsPerAgentPage),
+                      Math.max(1, Math.ceil(ticketsPerAgent.list.length / 10))
+                    ) -
+                      1) *
+                      10,
+                    Math.min(
+                      Math.max(1, ticketsPerAgentPage),
+                      Math.max(1, Math.ceil(ticketsPerAgent.list.length / 10))
+                    ) * 10
+                  )
+                  .map((g) => (
+                  <div
+                    key={g.label}
+                    title={`${g.label}: ${g.n.length} tiket, rata-rata ${fmtAvg(g.n)}`}
+                    className="grid grid-cols-[minmax(0,145px)_1fr_72px] items-center gap-2.5 text-xs"
+                  >
+                    <span className="truncate font-medium text-[var(--text)]">{g.label}</span>
+                    <div className="border-l border-[var(--border)]">
+                      <div
+                        className="h-3 rounded-r bg-[var(--accent)] transition-all"
+                        style={{ width: `${(g.n.length / ticketsPerAgent.max) * 100}%` }}
+                      />
+                    </div>
+                    <span className="text-right font-mono-num text-[11px] text-[var(--muted)] whitespace-nowrap">
+                      <strong className="text-[var(--text)]">{g.n.length}</strong> · {fmtAvg(g.n)}
+                    </span>
                   </div>
-                  <span className="text-right font-mono-num text-[11px] text-[var(--muted)] whitespace-nowrap">
-                    <strong className="text-[var(--text)]">{g.n.length}</strong> · {fmtAvg(g.n)}
-                  </span>
-                </div>
-              ))
+                ))}
+                {ticketsPerAgent.list.length > 10 && (
+                  <PaginationBar
+                    compact
+                    className="mt-3"
+                    page={ticketsPerAgentPage}
+                    totalItems={ticketsPerAgent.list.length}
+                    pageSize={10}
+                    onPageChange={setTicketsPerAgentPage}
+                    itemLabel="agent"
+                  />
+                )}
+              </>
             )}
           </div>
         </div>
@@ -1269,26 +1392,52 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
             {ticketsPerDate.list.length === 0 ? (
               <div className="py-6 text-center text-xs text-[var(--muted)]">Belum ada data.</div>
             ) : (
-              ticketsPerDate.list.map((g) => (
-                <div
-                  key={g.label}
-                  title={`${g.label}: ${g.n.length} tiket, rata-rata ${fmtAvg(g.n)}`}
-                  className="grid grid-cols-[minmax(0,145px)_1fr_72px] items-center gap-2.5 text-xs"
-                >
-                  <span className="truncate font-mono-num font-medium text-[var(--text)]">
-                    {g.label}
-                  </span>
-                  <div className="border-l border-[var(--border)]">
-                    <div
-                      className="h-3 rounded-r bg-[var(--accent)] transition-all"
-                      style={{ width: `${(g.n.length / ticketsPerDate.max) * 100}%` }}
-                    />
+              <>
+                {ticketsPerDate.list
+                  .slice(
+                    (Math.min(
+                      Math.max(1, datePage),
+                      Math.max(1, Math.ceil(ticketsPerDate.list.length / 10))
+                    ) -
+                      1) *
+                      10,
+                    Math.min(
+                      Math.max(1, datePage),
+                      Math.max(1, Math.ceil(ticketsPerDate.list.length / 10))
+                    ) * 10
+                  )
+                  .map((g) => (
+                  <div
+                    key={g.label}
+                    title={`${g.label}: ${g.n.length} tiket, rata-rata ${fmtAvg(g.n)}`}
+                    className="grid grid-cols-[minmax(0,145px)_1fr_72px] items-center gap-2.5 text-xs"
+                  >
+                    <span className="truncate font-mono-num font-medium text-[var(--text)]">
+                      {g.label}
+                    </span>
+                    <div className="border-l border-[var(--border)]">
+                      <div
+                        className="h-3 rounded-r bg-[var(--accent)] transition-all"
+                        style={{ width: `${(g.n.length / ticketsPerDate.max) * 100}%` }}
+                      />
+                    </div>
+                    <span className="text-right font-mono-num text-[11px] text-[var(--muted)] whitespace-nowrap">
+                      <strong className="text-[var(--text)]">{g.n.length}</strong> · {fmtAvg(g.n)}
+                    </span>
                   </div>
-                  <span className="text-right font-mono-num text-[11px] text-[var(--muted)] whitespace-nowrap">
-                    <strong className="text-[var(--text)]">{g.n.length}</strong> · {fmtAvg(g.n)}
-                  </span>
-                </div>
-              ))
+                ))}
+                {ticketsPerDate.list.length > 10 && (
+                  <PaginationBar
+                    compact
+                    className="mt-3"
+                    page={datePage}
+                    totalItems={ticketsPerDate.list.length}
+                    pageSize={10}
+                    onPageChange={setDatePage}
+                    itemLabel="tanggal"
+                  />
+                )}
+              </>
             )}
           </div>
         </div>
@@ -1631,73 +1780,98 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
               Belum ada data agent yang cukup pada periode ini untuk membandingkan tren.
             </div>
           ) : (
-            <div className="max-h-[300px] overflow-auto rounded-lg border border-[var(--border)]">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="sticky top-0 z-10 bg-[var(--surface-subtle)]">
-                  <tr className="border-b border-[var(--border)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
-                    <th className="px-3 py-2">Agent L1</th>
-                    <th className="px-3 py-2 text-right">Sebelumnya</th>
-                    <th className="px-3 py-2 text-right">Saat Ini</th>
-                    <th className="px-3 py-2 text-right">Delta</th>
-                    <th className="px-3 py-2 text-right">Arah Tren</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sortedAgentTrends.map((row) => (
-                    <tr
-                      key={row.agent}
-                      className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-subtle)]"
-                    >
-                      <td className="px-3 py-2 font-semibold text-[var(--text)]">
-                        <div>{row.agent}</div>
-                        <div className="font-mono-num text-[10px] font-normal text-[var(--muted)]">
-                          {row.baselineCount} → {row.currentCount} tiket
-                          {row.currentLowCount > 0 ? ` · ${row.currentLowCount} rendah` : ''}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono-num text-[var(--muted)]">
-                        {row.baselineAvg !== null ? `${row.baselineAvg.toFixed(2)}★` : '–'}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono-num font-bold text-[var(--text)]">
-                        {row.currentAvg !== null ? `${row.currentAvg.toFixed(2)}★` : '–'}
-                      </td>
-                      <td
-                        className={`px-3 py-2 text-right font-mono-num font-bold ${
-                          row.direction === 'up'
-                            ? 'text-[var(--success)]'
-                            : row.direction === 'down'
-                              ? 'text-[var(--danger)]'
-                              : 'text-[var(--muted)]'
-                        }`}
-                      >
-                        {row.delta !== null
-                          ? `${row.delta > 0 ? '+' : ''}${row.delta.toFixed(2)}`
-                          : '–'}
-                      </td>
-                      <td className="px-3 py-2 text-right whitespace-nowrap">
-                        {row.direction === 'up' ? (
-                          <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--success)]">
-                            <ArrowUpRight className="h-3.5 w-3.5" />
-                            Membaik
-                          </span>
-                        ) : row.direction === 'down' ? (
-                          <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--danger)]">
-                            <ArrowDownRight className="h-3.5 w-3.5" />
-                            Menurun
-                          </span>
-                        ) : row.direction === 'flat' ? (
-                          <span className="inline-flex items-center gap-0.5 text-[var(--muted)]">
-                            <Minus className="h-3 w-3" />
-                            Stabil
-                          </span>
-                        ) : (
-                          <span className="text-[var(--muted)]">Data 1 sisi</span>
-                        )}
-                      </td>
+            <div className="space-y-3">
+              <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="bg-[var(--surface-subtle)]">
+                    <tr className="border-b border-[var(--border)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                      <th className="px-3 py-2">Agent L1</th>
+                      <th className="px-3 py-2 text-right">Sebelumnya</th>
+                      <th className="px-3 py-2 text-right">Saat Ini</th>
+                      <th className="px-3 py-2 text-right">Delta</th>
+                      <th className="px-3 py-2 text-right">Arah Tren</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {sortedAgentTrends
+                      .slice(
+                        (Math.min(
+                          Math.max(1, agentTrendPage),
+                          Math.max(1, Math.ceil(sortedAgentTrends.length / 8))
+                        ) -
+                          1) *
+                          8,
+                        Math.min(
+                          Math.max(1, agentTrendPage),
+                          Math.max(1, Math.ceil(sortedAgentTrends.length / 8))
+                        ) * 8
+                      )
+                      .map((row) => (
+                      <tr
+                        key={row.agent}
+                        className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-subtle)]"
+                      >
+                        <td className="px-3 py-2 font-semibold text-[var(--text)]">
+                          <div>{row.agent}</div>
+                          <div className="font-mono-num text-[10px] font-normal text-[var(--muted)]">
+                            {row.baselineCount} → {row.currentCount} tiket
+                            {row.currentLowCount > 0 ? ` · ${row.currentLowCount} rendah` : ''}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-num text-[var(--muted)]">
+                          {row.baselineAvg !== null ? `${row.baselineAvg.toFixed(2)}★` : '–'}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-num font-bold text-[var(--text)]">
+                          {row.currentAvg !== null ? `${row.currentAvg.toFixed(2)}★` : '–'}
+                        </td>
+                        <td
+                          className={`px-3 py-2 text-right font-mono-num font-bold ${
+                            row.direction === 'up'
+                              ? 'text-[var(--success)]'
+                              : row.direction === 'down'
+                                ? 'text-[var(--danger)]'
+                                : 'text-[var(--muted)]'
+                          }`}
+                        >
+                          {row.delta !== null
+                            ? `${row.delta > 0 ? '+' : ''}${row.delta.toFixed(2)}`
+                            : '–'}
+                        </td>
+                        <td className="px-3 py-2 text-right whitespace-nowrap">
+                          {row.direction === 'up' ? (
+                            <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--success)]">
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                              Membaik
+                            </span>
+                          ) : row.direction === 'down' ? (
+                            <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--danger)]">
+                              <ArrowDownRight className="h-3.5 w-3.5" />
+                              Menurun
+                            </span>
+                          ) : row.direction === 'flat' ? (
+                            <span className="inline-flex items-center gap-0.5 text-[var(--muted)]">
+                              <Minus className="h-3 w-3" />
+                              Stabil
+                            </span>
+                          ) : (
+                            <span className="text-[var(--muted)]">Data 1 sisi</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {sortedAgentTrends.length > 8 && (
+                <PaginationBar
+                  compact
+                  page={agentTrendPage}
+                  totalItems={sortedAgentTrends.length}
+                  pageSize={8}
+                  onPageChange={setAgentTrendPage}
+                  itemLabel="agent"
+                />
+              )}
             </div>
           )}
         </div>
@@ -1764,7 +1938,20 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
         ) : (
           <>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {periodSnapshots.map((snap) => (
+              {periodSnapshots
+                .slice(
+                  (Math.min(
+                    Math.max(1, snapshotPage),
+                    Math.max(1, Math.ceil(periodSnapshots.length / 6))
+                  ) -
+                    1) *
+                    6,
+                  Math.min(
+                    Math.max(1, snapshotPage),
+                    Math.max(1, Math.ceil(periodSnapshots.length / 6))
+                  ) * 6
+                )
+                .map((snap) => (
                 <div
                   key={snap.id}
                   className="flex items-start justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3"
@@ -1794,6 +1981,16 @@ export const ChartsTab: React.FC<ChartsTabProps> = ({
                 </div>
               ))}
             </div>
+            {periodSnapshots.length > 6 && (
+              <PaginationBar
+                compact
+                page={snapshotPage}
+                totalItems={periodSnapshots.length}
+                pageSize={6}
+                onPageChange={setSnapshotPage}
+                itemLabel="snapshot"
+              />
+            )}
 
             {baselineSnap && (
               <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4 space-y-3">
